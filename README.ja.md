@@ -217,6 +217,7 @@ PoC の各 Step とテストは次のコマンドで実行できます。
 
 ```bash
 scripts/test.sh     # 標準の Alloy と比べるテストをすべて実行する（CI でも実行）
+scripts/lint.sh     # 静的解析：javac -Xlint -Werror、Error Prone、PMD（CI でも実行）
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
@@ -254,7 +255,9 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
   Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
-  AlloyTest.java          Step 6：alloy-test CLI
+  AlloyTest.java          Step 6：alloy-test CLI（ファイルを実行する）
+  CliOptions.java         alloy-test のオプションを record に読み込む
+  TestReport.java         alloy-test の出力（進捗の行、詳細、集計、JSON）
   KnownFailures.java      --known-failures の一覧を読む
   SolutionFiles.java      alloy exec と同じ形式の解ファイルと receipt.json を書く
 bin/alloy-test            CLI の実行用スクリプト（ソースが変わったときに jar を作り直す）
@@ -262,6 +265,8 @@ scripts/build-jar.sh      dist/alloy-test-<VERSION>.jar と SHA-256 を作る
 VERSION                   リリースのバージョン。タグ vX.Y.Z と一致させる
 .github/workflows/        test.yml（push と PR でテスト）、release.yml（タグでリリース）
 scripts/test.sh           標準の Alloy と比べるテスト。CI で実行する
+scripts/lint.sh           Error Prone と PMD（.lint/ にダウンロードし SHA-256 を照合）。CI で実行する
+config/pmd-ruleset.xml    PMD のルール。除外したルールには理由を書いている
 benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py、order_check.py
 fixtures/static/          expect 付きの静的な Alloy モデル
 fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
