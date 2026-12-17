@@ -30,6 +30,12 @@ jobs:
         with:
           path: .alloy
           key: alloy-6.2.0-${{ hashFiles('scripts/setup.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: gradle-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts') }}
       - name: Download Alloy 6.2.0 and check its SHA-256
         run: scripts/setup.sh
       - name: Differential tests against standard Alloy
@@ -62,9 +68,11 @@ jobs:
           key: alloy-6.2.0-${{ hashFiles('scripts/setup.sh') }}
       - uses: actions/cache@v4
         with:
-          path: .lint
-          key: lint-${{ hashFiles('scripts/lint.sh') }}
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: gradle-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts') }}
       - name: Download Alloy 6.2.0 and check its SHA-256
         run: scripts/setup.sh
       - name: Error Prone and PMD
-        run: scripts/lint.sh
+        run: ./gradlew -Plint lint
