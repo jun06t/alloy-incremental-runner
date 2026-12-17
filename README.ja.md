@@ -167,7 +167,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 
 | オプション | 意味 |
 | --- | --- |
-| `-o`, `--output DIR` | `DIR/<.als を除いたパス>/` に書き出す（後述） |
+| `-o`, `--output DIR` | `receipt.json` と解ファイルを書き出す（後述） |
 | `-t`, `--type T` | 解ファイルの形式：`none`、`text`、`table`（既定）、`json`、`xml` |
 | `-c`, `--command C` | この番号の命令、またはこの glob に一致するラベルの命令だけを実行する |
 | `-r`, `--repeat N` | 解ファイルに書く命令ごとの解の数（`0` はすべて。既定は 1） |
@@ -177,7 +177,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 | `-u`, `--unrolls N` | 再帰の展開回数（既定は -1） |
 | `-n`, `--nooverflow` | 算術オーバーフローを含むモデルを除く |
 | `-q`, `--quiet` | ファイルごとの行を出力しない |
-| `-f`, `--force` | 受け付けるだけ。出力ディレクトリは常に作り直す |
+| `-f`, `--force` | 受け付けるだけ。前回の実行で書いたファイルは常に置き換える |
 
 `alloy exec` 6.2.0 との違い：
 
@@ -190,8 +190,11 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 
 ### 出力ディレクトリ
 
-`--output DIR` を付けると、`.als` ファイルごとに `alloy exec --output` と同じ形式のディレクトリが
-作られます。中身は `receipt.json` と `<命令のラベル>-solution-<n>.<txt|md|json|xml>` です。
+`--output DIR` を付けると、`alloy exec --output` と同じ形式で `receipt.json` と
+`<命令のラベル>-solution-<n>.<txt|md|json|xml>` が書かれます。PATH に `.als` ファイルを1つだけ
+指定したときは、`alloy exec` と同じく `DIR` に直接書かれます。それ以外は、ファイルごとに
+`DIR/<.als を除いたパス>/` に書かれます。書く前に、そのディレクトリから前回の `receipt.json` と
+`*-solution-*` のファイルが削除されます。他のファイルは残ります。
 共有した CNF からは Alloy のインスタンスが得られないため、解ファイルは標準の Alloy で命令を解き直して
 書きます。書く命令1つにつき、変換が1回増えます。`--solutions` で、解ファイルを書く命令を選びます。
 
