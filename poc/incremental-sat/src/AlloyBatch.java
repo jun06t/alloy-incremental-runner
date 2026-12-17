@@ -101,6 +101,8 @@ public final class AlloyBatch {
     static boolean verbose = true;
     /** Check every SAT instance with the Evaluator (off in benchmarks; standard Alloy does no such check). */
     static boolean checkModels = true;
+    /** Skolemize each static goal before guarding it (see runGroup). */
+    static boolean preSkolemize = !"0".equals(System.getenv("PRE_SKOLEMIZE"));
     /** Max commands per shared CNF; 0 = no limit. */
     static int batchSize = 0;
 
@@ -285,6 +287,22 @@ public final class AlloyBatch {
         PardinusBounds bounds = frame.bounds().clone();
         Universe u = bounds.universe();
         TupleFactory f = u.factory();
+        CapturingFactory factory = new CapturingFactory(false);
+        ExtendedOptions options = frame.options().clone();
+        options.setSolver(factory);
+
+        // Skolemize each static goal on its own, sharing skolem relations between
+        // goals (see SkolemSlots for why both are needed). Temporal goals are left
+        // as they are.
+        List<Formula> originalGoals = new ArrayList<>(goals);   // for the model check
+        if (preSkolemize && options.skolemDepth() >= 0) {
+            SkolemSlots slots = new SkolemSlots(bounds, options);
+            for (int i = 0; i < goals.size(); i++) {
+                Formula g = goals.get(i);
+                if (!TemporalTranslator.isTemporal(g)) goals.set(i, slots.skolemize(g));
+            }
+        }
+
         List<Relation> selectors = new ArrayList<>();
         Formula guarded = shared;
         for (int i = 0; i < group.size(); i++) {
@@ -293,10 +311,6 @@ public final class AlloyBatch {
             selectors.add(sel);
             guarded = guarded.and(sel.some().implies(goals.get(i)));
         }
-
-        CapturingFactory factory = new CapturingFactory(false);
-        ExtendedOptions options = frame.options().clone();
-        options.setSolver(factory);
         st.prepNs += System.nanoTime() - p0;
 
         // Static problems are translated once. Temporal problems are translated once
@@ -366,6 +380,9 @@ public final class AlloyBatch {
                     long s0 = System.nanoTime();
                     boolean sat = cnf.solve(assumptions);
                     st.solveNs += System.nanoTime() - s0;
+                    if (System.getenv("DEBUG_SOLVE") != null)
+                        System.out.printf("      solve #%d %s len=%d %s %.1fms%n", c.index, c.command.label, len,
+                                sat ? "SAT" : "UNSAT", (System.nanoTime() - s0) / 1e6);
                     if (!sat) continue;   // UNSAT at this length: try the next one
                     c.incremental = true;
                     it.remove();
@@ -383,7 +400,7 @@ public final class AlloyBatch {
                         ev = new Evaluator(inst, options);
                         state0 = inst;
                     }
-                    c.modelOk = ev.evaluate(shared.and(goals.get(i)));
+                    c.modelOk = ev.evaluate(shared.and(originalGoals.get(i)));
                     for (int j = 0; j < selectors.size(); j++)
                         if (state0.tuples(selectors.get(j)).isEmpty() == (j == i)) c.modelOk = false;
                 } catch (Exception e) {
