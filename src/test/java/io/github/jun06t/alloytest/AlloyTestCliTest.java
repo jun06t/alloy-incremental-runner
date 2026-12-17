@@ -257,6 +257,24 @@ class AlloyTestCliTest {
         assertEquals(List.of("receipt.json"), names(out));
     }
 
+    /**
+     * rooms.als: two checks declare a variable over a set (all rs: set Room, all r: lone Room) in a
+     * temporal model. They run with standard Alloy; the other two checks of the group share the CNF,
+     * and nothing falls back.
+     */
+    @Test
+    void higherOrderGoalsRunWithStandardAlloyAndTheOthersShare() throws Exception {
+        Path report = tmp.resolve("r.json");
+        Result r = run("run", "--no-color", "--json", report.toString(), "fixtures/temporal/rooms.als");
+        assertEquals(0, r.exit(), r.out());
+        Map<String, Object> engines = new LinkedHashMap<>();
+        for (Map<String, Object> c : commands(json(report))) engines.put((String) c.get("label"), c.get("engine"));
+        assertEquals(Map.of("SwitchedRoomsAreOn", "standard", "OneRoomIsOn", "standard", "OnStaysOn", "incremental",
+                "OnGrows", "incremental", "NeverOn", "standard"), engines);
+        assertEquals(0, summary(json(report), "fallback"));
+        assertEquals(1, summary(json(report), "groups"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"run --engine nope fixtures", "run -e fixtures/static", "run -s no-such-solver fixtures/static",
             "run -r x fixtures/static", "run --min-shared-ms -1 fixtures/static", "run --solutions some fixtures/static", "run", "exec fixtures/static",
