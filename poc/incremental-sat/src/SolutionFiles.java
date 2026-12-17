@@ -1,0 +1,124 @@
+import java.io.File;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+import edu.mit.csail.sdg.alloy4.A4Reporter;
+import edu.mit.csail.sdg.ast.Command;
+import edu.mit.csail.sdg.parser.CompModule;
+import edu.mit.csail.sdg.translator.A4Options;
+import edu.mit.csail.sdg.translator.A4Solution;
+import edu.mit.csail.sdg.translator.TranslateAlloyToKodkod;
+import org.alloytools.alloy.cli.CLI;
+import org.alloytools.alloy.dto.SolutionDTO;
+
+/**
+ * Writes solution files exactly as {@code alloy exec --output DIR --type T} does.
+ *
+ * <p>The shared CNF only has Kodkod-level instances, so the command is solved again
+ * with standard Alloy ({@code execute_commandFromBook}, as {@code alloy exec} does),
+ * and each solution is written by Alloy's own {@code CLI.generate} (private, read by
+ * reflection). File names are {@code <label>-solution-<n>.<ext>}; types are none, text,
+ * table, json and xml, as in {@code alloy exec}.
+ */
+final class SolutionFiles {
+    static final List<String> TYPES = List.of("none", "text", "table", "json", "xml");
+
+    private final CLI cli = new CLI();
+    private final Method generate;
+    private final Object type;
+
+    SolutionFiles(String typeName) throws ReflectiveOperationException {
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Class<? extends Enum> outputType = (Class<? extends Enum>) Class.forName("org.alloytools.alloy.cli.CLI$OutputType");
+        @SuppressWarnings("unchecked")
+        Object t = Enum.valueOf(outputType, typeName);
+        type = t;
+        generate = CLI.class.getDeclaredMethod("generate", CompModule.class, A4Solution.class, outputType,
+                File.class, String.class, int.class, SolutionDTO.class);
+        generate.setAccessible(true);
+    }
+
+    /** Files written for one command, and the solutions as they go into receipt.json. */
+    record Written(List<String> paths, List<SolutionDTO> dtos) {}
+
+    /**
+     * Solves {@code command} with standard Alloy and writes up to {@code repeat} solutions
+     * into {@code outdir}. Returns what was written, or null if standard Alloy finds the
+     * command UNSAT (which contradicts the caller's SAT answer).
+     */
+    Written write(CompModule world, Command command, A4Options opt, File outdir, int repeat) throws Exception {
+        A4Solution s = TranslateAlloyToKodkod.execute_commandFromBook(A4Reporter.NOP, world.getAllReachableSigs(), command, opt);
+        if (!s.satisfiable()) return null;
+        outdir.mkdirs();
+        List<String> paths = new ArrayList<>();
+        List<SolutionDTO> dtos = new ArrayList<>();
+        int index = 0;
+        do {
+            s.setModule(world);
+            SolutionDTO dto = s.toDTO();
+            dtos.add(dto);
+            try {
+                File f = (File) generate.invoke(cli, world, s, type, outdir, command.label, index, dto);
+                if (f != null) paths.add(f.getPath());
+            } catch (InvocationTargetException e) {
+                throw e.getCause() instanceof Exception ex ? ex : e;
+            }
+            index++;
+        } while (index < repeat && s.isIncremental() && (s = s.next()).satisfiable());
+        return new Written(paths, dtos);
+    }
+
+    /**
+     * receipt.json as {@code alloy exec} writes it (ExecutionDTO, same fields and values), plus
+     * an "alloyTest" object per command: satisfiable, result, engine and solution files.
+     * alloy exec only puts solutions of SAT commands into "solution"; here, SAT commands
+     * whose solution files were not written have no "solution", so readers must take
+     * satisfiability from "alloyTest.satisfiable".
+     */
+    static void writeReceipt(File outdir, CompModule world, String source, A4Options opt, int repeat,
+                             List<CommandResult> results) throws Exception {
+        org.alloytools.alloy.dto.ExecutionDTO receipt = new org.alloytools.alloy.dto.ExecutionDTO();
+        receipt.solver = opt.solver.id();
+        receipt.noOverflow = opt.noOverflow;
+        receipt.symmetry = opt.symmetry;
+        receipt.unrolls = opt.unrolls;
+        receipt.coreGranularity = opt.coreGranularity;
+        receipt.coreMinimization = opt.coreMinimization;
+        receipt.decompose_mode = opt.decompose_mode;
+        receipt.inferPartialInstance = opt.inferPartialInstance;
+        receipt.skolemDepth = opt.skolemDepth;
+        receipt.timestamp = System.currentTimeMillis();
+        receipt.repeat = repeat;
+        for (edu.mit.csail.sdg.ast.Sig sig : world.getAllReachableSigs()) {
+            if (sig.isPrivate != null) continue;
+            receipt.sigs.put(edu.mit.csail.sdg.alloy4.Util.scope(sig.label), edu.mit.csail.sdg.alloy4.Util.toDTO(sig));
+        }
+        for (CommandResult r : results) {
+            org.alloytools.alloy.dto.CommandDTO dto = edu.mit.csail.sdg.alloy4.Util.toDTO(r.command(), source);
+            if (r.written() != null) dto.solution.addAll(r.written().dtos());
+            receipt.commands.put(r.command().label, dto);
+        }
+        aQute.lib.json.JSONCodec codec = new aQute.lib.json.JSONCodec();
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> json = (java.util.Map<String, Object>) codec.dec().from(codec.enc().to().put(receipt).toString()).get();
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> commands = (java.util.Map<String, Object>) json.get("commands");
+        for (CommandResult r : results) {
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> c = (java.util.Map<String, Object>) commands.get(r.command().label);
+            java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+            extra.put("satisfiable", r.satisfiable());
+            extra.put("result", r.result());
+            extra.put("engine", r.engine());
+            extra.put("solutionFiles", r.written() == null ? List.of() : r.written().paths());
+            c.put("alloyTest", extra);
+        }
+        outdir.mkdirs();
+        codec.enc().to(new File(outdir, "receipt.json")).put(json).close();
+    }
+
+    /** One command's outcome for receipt.json. satisfiable is null when there is no answer. */
+    record CommandResult(Command command, Boolean satisfiable, String result, String engine, Written written) {}
+}
