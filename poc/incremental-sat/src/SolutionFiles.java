@@ -2,15 +2,22 @@ import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
+import aQute.lib.json.JSONCodec;
 import edu.mit.csail.sdg.alloy4.A4Reporter;
+import edu.mit.csail.sdg.alloy4.Util;
 import edu.mit.csail.sdg.ast.Command;
+import edu.mit.csail.sdg.ast.Sig;
 import edu.mit.csail.sdg.parser.CompModule;
 import edu.mit.csail.sdg.translator.A4Options;
 import edu.mit.csail.sdg.translator.A4Solution;
 import edu.mit.csail.sdg.translator.TranslateAlloyToKodkod;
 import org.alloytools.alloy.cli.CLI;
+import org.alloytools.alloy.dto.CommandDTO;
+import org.alloytools.alloy.dto.ExecutionDTO;
 import org.alloytools.alloy.dto.SolutionDTO;
 
 /**
@@ -66,7 +73,9 @@ final class SolutionFiles {
                 throw e.getCause() instanceof Exception ex ? ex : e;
             }
             index++;
-        } while (index < repeat && s.isIncremental() && (s = s.next()).satisfiable());
+            if (index >= repeat || !s.isIncremental()) break;
+            s = s.next();
+        } while (s.satisfiable());
         return new Written(paths, dtos);
     }
 
@@ -79,7 +88,7 @@ final class SolutionFiles {
      */
     static void writeReceipt(File outdir, CompModule world, String source, A4Options opt, int repeat,
                              List<CommandResult> results) throws Exception {
-        org.alloytools.alloy.dto.ExecutionDTO receipt = new org.alloytools.alloy.dto.ExecutionDTO();
+        ExecutionDTO receipt = new ExecutionDTO();
         receipt.solver = opt.solver.id();
         receipt.noOverflow = opt.noOverflow;
         receipt.symmetry = opt.symmetry;
@@ -91,24 +100,24 @@ final class SolutionFiles {
         receipt.skolemDepth = opt.skolemDepth;
         receipt.timestamp = System.currentTimeMillis();
         receipt.repeat = repeat;
-        for (edu.mit.csail.sdg.ast.Sig sig : world.getAllReachableSigs()) {
+        for (Sig sig : world.getAllReachableSigs()) {
             if (sig.isPrivate != null) continue;
-            receipt.sigs.put(edu.mit.csail.sdg.alloy4.Util.scope(sig.label), edu.mit.csail.sdg.alloy4.Util.toDTO(sig));
+            receipt.sigs.put(Util.scope(sig.label), Util.toDTO(sig));
         }
         for (CommandResult r : results) {
-            org.alloytools.alloy.dto.CommandDTO dto = edu.mit.csail.sdg.alloy4.Util.toDTO(r.command(), source);
+            CommandDTO dto = Util.toDTO(r.command(), source);
             if (r.written() != null) dto.solution.addAll(r.written().dtos());
             receipt.commands.put(r.command().label, dto);
         }
-        aQute.lib.json.JSONCodec codec = new aQute.lib.json.JSONCodec();
+        JSONCodec codec = new JSONCodec();
         @SuppressWarnings("unchecked")
-        java.util.Map<String, Object> json = (java.util.Map<String, Object>) codec.dec().from(codec.enc().to().put(receipt).toString()).get();
+        Map<String, Object> json = (Map<String, Object>) codec.dec().from(codec.enc().to().put(receipt).toString()).get();
         @SuppressWarnings("unchecked")
-        java.util.Map<String, Object> commands = (java.util.Map<String, Object>) json.get("commands");
+        Map<String, Object> commands = (Map<String, Object>) json.get("commands");
         for (CommandResult r : results) {
             @SuppressWarnings("unchecked")
-            java.util.Map<String, Object> c = (java.util.Map<String, Object>) commands.get(r.command().label);
-            java.util.Map<String, Object> extra = new java.util.LinkedHashMap<>();
+            Map<String, Object> c = (Map<String, Object>) commands.get(r.command().label);
+            Map<String, Object> extra = new LinkedHashMap<>();
             extra.put("satisfiable", r.satisfiable());
             extra.put("result", r.result());
             extra.put("engine", r.engine());

@@ -1,5 +1,6 @@
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,8 +43,12 @@ import kodkod.instance.PardinusBounds;
  */
 public final class AlloyFrame {
     private static final Constructor<TranslateAlloyToKodkod> CTOR;
-    private static final Method MAKE_FACTS, CFORM, GET_BOUNDS;
-    private static final Field FRAME, FORMULAS, SOLVER;
+    private static final Method MAKE_FACTS;
+    private static final Method CFORM;
+    private static final Method GET_BOUNDS;
+    private static final Field FRAME;
+    private static final Field FORMULAS;
+    private static final Field SOLVER;
 
     static {
         try {
@@ -56,7 +61,9 @@ public final class AlloyFrame {
             SOLVER = A4Solution.class.getDeclaredField("solver");
             for (var m : List.of(CTOR, MAKE_FACTS, CFORM, FRAME, GET_BOUNDS, FORMULAS, SOLVER)) m.setAccessible(true);
         } catch (ReflectiveOperationException e) {
-            throw new ExceptionInInitializerError("Alloy internals differ from 6.2.0: " + e);
+            ExceptionInInitializerError err = new ExceptionInInitializerError("Alloy internals differ from 6.2.0: " + e);
+            err.initCause(e);
+            throw err;
         }
     }
 
@@ -70,17 +77,36 @@ public final class AlloyFrame {
      * The command's own goal is not added; translate goals with {@link #goal}.
      */
     @SuppressWarnings("unchecked")
-    public AlloyFrame(A4Reporter rep, A4Options opt, Iterable<Sig> sigs, Command cmd, Expr facts) throws Exception {
-        tr = CTOR.newInstance(rep, opt, sigs, cmd);
-        MAKE_FACTS.invoke(tr, facts == null ? ExprConstant.TRUE : facts);
+    public AlloyFrame(A4Reporter rep, A4Options opt, Iterable<Sig> sigs, Command cmd, Expr facts)
+            throws ReflectiveOperationException {
+        try {
+            tr = CTOR.newInstance(rep, opt, sigs, cmd);
+            MAKE_FACTS.invoke(tr, facts == null ? ExprConstant.TRUE : facts);
+        } catch (InvocationTargetException e) {
+            throw unwrap(e);
+        }
         frame = (A4Solution) FRAME.get(tr);
         formulas = (List<Formula>) FORMULAS.get(frame);
         options = ((PardinusSolver) SOLVER.get(frame)).options();
     }
 
     /** Translate an Alloy formula (a command goal) in this frame's relations. */
-    public Formula goal(Expr e) throws Exception {
-        return (Formula) CFORM.invoke(tr, e);
+    public Formula goal(Expr e) throws ReflectiveOperationException {
+        try {
+            return (Formula) CFORM.invoke(tr, e);
+        } catch (InvocationTargetException ex) {
+            throw unwrap(ex);
+        }
+    }
+
+    /**
+     * The exception Alloy threw inside a reflective call (for example a type error in a
+     * goal), so that messages name the real problem and not InvocationTargetException.
+     */
+    private static ReflectiveOperationException unwrap(InvocationTargetException e) {
+        if (e.getCause() instanceof RuntimeException r) throw r;
+        if (e.getCause() instanceof Error err) throw err;
+        return e;
     }
 
     /**
@@ -89,7 +115,7 @@ public final class AlloyFrame {
      * {@code r = r} for every relation so Kodkod keeps unmentioned relations.
      * Call once, after all goals have been translated.
      */
-    public Formula finishShared(A4Reporter rep, A4Options opt) throws Exception {
+    public Formula finishShared(A4Reporter rep, A4Options opt) {
         if (opt.inferPartialInstance && !formulas.isEmpty() && !new Simplifier().simplify(rep, frame, formulas))
             formulas.add(Formula.FALSE);
         List<Formula> all = new ArrayList<>(formulas);
@@ -105,5 +131,6 @@ public final class AlloyFrame {
             throw new IllegalStateException(e);
         }
     }
+
     public ExtendedOptions options() { return options; }
 }

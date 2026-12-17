@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.List;
 
+import kodkod.engine.satlab.SATAbortedException;
 import kodkod.engine.satlab.SATSolver;
 import org.sat4j.core.VecInt;
 import org.sat4j.minisat.SolverFactory;
@@ -21,7 +22,7 @@ import org.sat4j.specs.TimeoutException;
  * captured CNF can be inspected or dumped.
  */
 public final class CapturingSolver implements SATSolver {
-    private ISolver solver = SolverFactory.newDefault();
+    private final ISolver solver = SolverFactory.newDefault();
     private final boolean keepClauses;
     private final List<int[]> clauses = new ArrayList<>();
     private int vars;
@@ -70,7 +71,7 @@ public final class CapturingSolver implements SATSolver {
     }
 
     /** Solve the captured CNF under the given assumption literals. */
-    public boolean solve(int[] assumptions) {
+    public boolean solve(int... assumptions) {
         solveCount++;
         if (contradiction) {
             lastResult = Boolean.FALSE;
@@ -84,7 +85,7 @@ public final class CapturingSolver implements SATSolver {
             lastResult = solver.isSatisfiable(new VecInt(assumptions.clone()));
             return lastResult;
         } catch (TimeoutException e) {
-            throw new RuntimeException("SAT4J timed out", e);
+            throw new SATAbortedException("SAT4J timed out", e);
         }
     }
 
@@ -96,7 +97,7 @@ public final class CapturingSolver implements SATSolver {
     }
 
     @Override
-    public synchronized void free() {
+    public void free() {
         // Kodkod may call free() on its own; the PoC keeps the solver until it is done.
     }
 

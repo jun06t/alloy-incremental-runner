@@ -1,7 +1,6 @@
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -21,7 +20,7 @@ final class KnownFailures {
 
     void load(String listFile) throws IOException {
         int n = 0;
-        for (String line : Files.readAllLines(Paths.get(listFile))) {
+        for (String line : Files.readAllLines(Path.of(listFile))) {
             n++;
             String t = line.strip();
             if (t.isEmpty() || t.startsWith("#")) continue;
@@ -38,7 +37,5 @@ final class KnownFailures {
         return entries.getOrDefault(key(alsFile), Map.of());
     }
 
-    boolean isEmpty() { return entries.isEmpty(); }
-
-    static Path key(String file) { return Paths.get(file).toAbsolutePath().normalize(); }
+    static Path key(String file) { return Path.of(file).toAbsolutePath().normalize(); }
 }

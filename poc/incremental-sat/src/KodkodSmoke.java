@@ -44,9 +44,9 @@ public final class KodkodSmoke {
         boolean ok() { return expected == baseline && baseline == incremental && modelOk; }
     }
 
-    private static int failures = 0;
+    private static int failures;
     /** Negative control: rotate the selector-to-variable mapping; the run must then FAIL. */
-    private static boolean corruptMapping = false;
+    private static boolean corruptMapping;
 
     public static void main(String[] args) {
         corruptMapping = Arrays.asList(args).contains("--corrupt-mapping");
@@ -129,7 +129,10 @@ public final class KodkodSmoke {
             List<Integer> v = new ArrayList<>(selVar.values());
             Collections.rotate(v, 1);
             int k = 0;
-            for (Map.Entry<String, Integer> e : selVar.entrySet()) e.setValue(v.get(k++));
+            for (Map.Entry<String, Integer> e : selVar.entrySet()) {
+                e.setValue(v.get(k));
+                k++;
+            }
         }
         System.out.println("   selector vars: " + selVar);
 
@@ -148,8 +151,10 @@ public final class KodkodSmoke {
         for (String name : order) {
             int[] assumptions = new int[selVar.size()];
             int i = 0;
-            for (Map.Entry<String, Integer> e : selVar.entrySet())
-                assumptions[i++] = e.getKey().equals(name) ? e.getValue() : -e.getValue();
+            for (Map.Entry<String, Integer> e : selVar.entrySet()) {
+                assumptions[i] = e.getKey().equals(name) ? e.getValue() : -e.getValue();
+                i++;
+            }
             boolean sat = cnf.solve(assumptions);
 
             Boolean prev = firstAnswer.putIfAbsent(name, sat);

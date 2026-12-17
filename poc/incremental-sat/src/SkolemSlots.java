@@ -66,7 +66,8 @@ final class SkolemSlots {
             int k = used.merge(key, 1, Integer::sum) - 1;
             List<Relation> list = slots.computeIfAbsent(key, x -> new ArrayList<>());
             if (list.size() <= k) {
-                Relation slot = Relation.nary("~skolem" + (created++), r.arity());
+                Relation slot = Relation.nary("~skolem" + created, r.arity());
+                created++;
                 shared.bound(slot, scratch.lowerBound(r), scratch.upperBound(r));
                 list.add(slot);
             }

@@ -18,7 +18,8 @@ public final class CountingSat4jFactory extends SATFactory {
     private static final long serialVersionUID = 1L;
     private transient int created;
     private transient long solveNs;
-    private transient int maxVars, maxClauses;
+    private transient int maxVars;
+    private transient int maxClauses;
 
     @Override public String id() { return "sat4j-counting"; }
     @Override public String type() { return "java"; }
