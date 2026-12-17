@@ -24,6 +24,7 @@ import kodkod.engine.fol2sat.Translator;
 import kodkod.engine.ltl2fol.TemporalTranslator;
 import kodkod.instance.Instance;
 import kodkod.instance.PardinusBounds;
+import kodkod.instance.TemporalInstance;
 import kodkod.instance.TupleFactory;
 import kodkod.instance.Universe;
 import kodkod.util.ints.IntSet;
@@ -57,6 +58,8 @@ public final class AlloyBatch {
         String engine = "incremental";
         boolean modelOk = true;
         String error;
+        int baselineLength = -1;    // trace length of the standard SAT instance (temporal only)
+        int length = -1;            // trace length at which the shared CNF found SAT (temporal only)
 
         Cmd(String file, int index, Command command) {
             this.file = file;
@@ -69,16 +72,8 @@ public final class AlloyBatch {
         boolean pass() {
             if (error != null || baseline == null || incremental == null) return false;
             if (!baseline.equals(incremental) || !modelOk) return false;
+            if (baselineLength != length) return false;
             return command.expects < 0 || (command.expects == 1) == incremental;
-        }
-    }
-
-    /** Counts calls of A4Reporter.translate, i.e. Kodkod translations started by standard Alloy. */
-    static final class CountingReporter extends A4Reporter {
-        int translations;
-        @Override public void translate(String solver, int bitwidth, int maxseq, int mintrace, int maxtrace,
-                                        int skolemDepth, int symmetry, String strat) {
-            translations++;
         }
     }
 
@@ -105,18 +100,21 @@ public final class AlloyBatch {
         }
 
         System.out.println();
-        System.out.printf("%-22s %3s %-6s %-24s %-6s %-8s %-11s %-12s %-5s %s%n",
-                "file", "#", "kind", "label", "expect", "baseline", "incremental", "engine", "model", "result");
+        System.out.printf("%-22s %3s %-6s %-24s %-6s %-8s %-11s %-7s %-12s %-5s %s%n",
+                "file", "#", "kind", "label", "expect", "baseline", "incremental", "length", "engine", "model", "result");
         int fail = 0;
         for (Cmd c : all) {
-            System.out.printf("%-22s %3d %-6s %-24s %-6s %-8s %-11s %-12s %-5s %s%n",
+            String len = c.baselineLength < 0 && c.length < 0 ? "-"
+                    : (c.baselineLength < 0 ? "-" : String.valueOf(c.baselineLength)) + "/" + (c.length < 0 ? "-" : String.valueOf(c.length));
+            System.out.printf("%-22s %3d %-6s %-24s %-6s %-8s %-11s %-7s %-12s %-5s %s%n",
                     shortName(c.file), c.index, c.command.check ? "check" : "run", c.command.label, c.expect(),
-                    sat(c.baseline), sat(c.incremental), c.engine, c.modelOk ? "ok" : "NG", c.pass() ? "PASS" : "FAIL");
+                    sat(c.baseline), sat(c.incremental), len, c.engine, c.modelOk ? "ok" : "NG", c.pass() ? "PASS" : "FAIL");
             if (c.error != null) System.out.println("    error: " + c.error);
             if (c.unsupported != null) System.out.println("    fallback reason: " + c.unsupported);
             if (!c.pass()) fail++;
         }
         System.out.println();
+        System.out.println("length: trace length of the SAT instance, standard/shared (temporal only)");
         System.out.println("translations: standard=" + baselineTranslations + " shared=" + sharedTranslations
                 + " (plus " + all.stream().filter(c -> !c.engine.equals("incremental")).count() + " fallback)");
         if (fail > 0) {
@@ -142,12 +140,18 @@ public final class AlloyBatch {
         for (Command command : module.getAllCommands()) cmds.add(new Cmd(file, cmds.size(), command));
         out.addAll(cmds);
 
-        // 1. Baseline: standard Alloy, one translation per command.
-        CountingReporter counter = new CountingReporter();
+        // 1. Baseline: standard Alloy. The counting factory is Alloy's default SAT4J
+        //    solver; it counts every CNF translation (Pardinus makes one per trace length).
+        CountingSat4jFactory counter = new CountingSat4jFactory();
+        A4Options baseOpt = opt.dup();
+        baseOpt.solver = counter;
         for (Cmd c : cmds) {
             try {
-                A4Solution s = TranslateAlloyToKodkod.execute_command(counter, sigs, c.command, opt);
+                A4Solution s = TranslateAlloyToKodkod.execute_command(quiet, sigs, c.command, baseOpt);
                 c.baseline = s.satisfiable();
+                // A4Solution.isTemporal() is also true for static models in 6.2.0, so the
+                // length is kept only for temporal commands (decided when grouping).
+                if (c.baseline) c.baselineLength = s.getTraceLength();
             } catch (Exception e) {
                 c.error = "baseline: " + e;
             }
@@ -162,11 +166,9 @@ public final class AlloyBatch {
                 if (c.unsupported == null && c.goal == null) c.unsupported = "cannot separate goal from module facts";
                 if (c.unsupported == null) {
                     AlloyFrame f = new AlloyFrame(quiet, opt, sigs, c.command, facts);
-                    Formula g = f.goal(c.goal);
-                    if (TemporalTranslator.isTemporal(g) || f.options().temporal())
-                        c.unsupported = "temporal (Step 4)";
-                    else
-                        c.groupKey = boundsKey(f.bounds()) + "\n" + optionsKey(f.options());
+                    f.goal(c.goal);   // fails here if the goal cannot be translated
+                    if (!f.options().temporal()) c.baselineLength = -1;
+                    c.groupKey = boundsKey(f.bounds()) + "\n" + optionsKey(f.options());
                 }
             } catch (Exception e) {
                 c.unsupported = "frame: " + e;
@@ -193,11 +195,12 @@ public final class AlloyBatch {
             if (c.unsupported == null) continue;
             c.engine = "fallback";
             c.incremental = c.baseline;
+            c.length = c.baselineLength;
         }
-        return new int[]{counter.translations, shared};
+        return new int[]{counter.translations(), shared};
     }
 
-    /** Runs one group with a single CNF translation. Returns the number of translations. */
+    /** Runs one group: one CNF translation (one per trace length if temporal). Returns the number of translations. */
     static int runGroup(String name, List<Cmd> group, Iterable<Sig> sigs, Expr facts, A4Options opt, A4Reporter rep) throws Exception {
         Cmd first = group.get(0);
         AlloyFrame frame = new AlloyFrame(rep, opt, sigs, first.command, facts);
@@ -222,52 +225,92 @@ public final class AlloyBatch {
         ExtendedOptions options = frame.options().clone();
         options.setSolver(factory);
 
-        long t0 = System.nanoTime();
-        Translation.Whole tr = Translator.translate(guarded, bounds, options);
-        long ns = System.nanoTime() - t0;
-        CapturingSolver cnf = (CapturingSolver) tr.cnf();
-        System.out.printf("   %s: %d commands, translations=%d vars=%d clauses=%d trivial=%s translate=%.1fms%n",
-                name, group.size(), factory.translations(), cnf.numberOfVariables(), cnf.numberOfClauses(),
-                tr.trivial(), ns / 1e6);
+        // Static problems are translated once. Temporal problems are translated once
+        // per trace length, as Pardinus does (TemporalPardinusSolver): LTL is reduced
+        // to a static formula, and the bounds are expanded for each length from
+        // minTraceLength to maxTraceLength. The selectors are static relations, so
+        // each command's guard is the same in every state of the trace.
+        boolean temporal = options.temporal();
+        TemporalTranslator tt = temporal ? new TemporalTranslator(guarded, bounds, options) : null;
+        Formula ext = temporal ? tt.translate() : guarded;
+        int minLen = temporal ? options.minTraceLength() : 0;
+        int maxLen = temporal ? options.maxTraceLength() : 0;
 
-        if (tr.trivial()) {
-            // Constant guarded formula: same value for every selector assignment.
-            boolean outcome = cnf.solve();
-            for (Cmd c : group) c.incremental = outcome;
-            return factory.translations();
-        }
+        List<Integer> open = new ArrayList<>();
+        for (int i = 0; i < group.size(); i++) open.add(i);
 
-        int[] vars = new int[group.size()];
-        for (int i = 0; i < group.size(); i++) {
-            IntSet v = tr.primaryVariables(selectors.get(i));
-            if (v == null || v.size() != 1)
-                throw new IllegalStateException("selector " + i + " has primary variables " + v);
-            vars[i] = v.min();
-        }
-        if (corruptMapping && vars.length > 1) {
-            int last = vars[vars.length - 1];
-            System.arraycopy(vars, 0, vars, 1, vars.length - 1);
-            vars[0] = last;
-        }
+        for (int len = minLen; len <= maxLen && !open.isEmpty(); len++) {
+            PardinusBounds b = bounds;
+            if (temporal) {
+                b = tt.expand(len);
+                if (len > minLen) ext = tt.translate();   // same order of calls as Pardinus
+            }
+            long t0 = System.nanoTime();
+            Translation.Whole tr = Translator.translate(ext, b, options);
+            long ns = System.nanoTime() - t0;
+            CapturingSolver cnf = (CapturingSolver) tr.cnf();
+            System.out.printf("   %s: %d commands%s, translation #%d vars=%d clauses=%d trivial=%s translate=%.1fms%n",
+                    name, group.size(), temporal ? " length=" + len : "", factory.translations(),
+                    cnf.numberOfVariables(), cnf.numberOfClauses(), tr.trivial(), ns / 1e6);
 
-        for (int i = 0; i < group.size(); i++) {
-            Cmd c = group.get(i);
-            int[] assumptions = new int[vars.length];
-            for (int j = 0; j < vars.length; j++) assumptions[j] = j == i ? vars[j] : -vars[j];
-            try {
-                c.incremental = cnf.solve(assumptions);
-                if (c.incremental) {
+            if (tr.trivial()) {
+                // Constant guarded formula: the same value for every selector assignment.
+                if (cnf.solve()) {
+                    for (int i : open) {
+                        group.get(i).incremental = true;
+                        if (temporal) group.get(i).length = len;
+                    }
+                    open.clear();
+                }
+                continue;
+            }
+
+            int[] vars = new int[group.size()];
+            for (int i = 0; i < group.size(); i++) {
+                IntSet v = tr.primaryVariables(selectors.get(i));
+                if (v == null || v.size() != 1)
+                    throw new IllegalStateException("selector " + i + " has primary variables " + v);
+                vars[i] = v.min();
+            }
+            if (corruptMapping && vars.length > 1) {
+                int last = vars[vars.length - 1];
+                System.arraycopy(vars, 0, vars, 1, vars.length - 1);
+                vars[0] = last;
+            }
+
+            for (var it = open.iterator(); it.hasNext(); ) {
+                int i = it.next();
+                Cmd c = group.get(i);
+                int[] assumptions = new int[vars.length];
+                for (int j = 0; j < vars.length; j++) assumptions[j] = j == i ? vars[j] : -vars[j];
+                try {
+                    if (!cnf.solve(assumptions)) continue;   // UNSAT at this length: try the next one
+                    c.incremental = true;
+                    it.remove();
                     // The decoded instance must satisfy the shared formula and this command's goal.
                     Instance inst = tr.interpret();
-                    Evaluator ev = new Evaluator(inst, options);
+                    Evaluator ev;
+                    Instance state0;
+                    if (temporal) {
+                        c.length = len;
+                        TemporalInstance ti = new TemporalInstance(inst, bounds);
+                        ev = new Evaluator(ti, options);
+                        state0 = ti.state(0);
+                    } else {
+                        ev = new Evaluator(inst, options);
+                        state0 = inst;
+                    }
                     c.modelOk = ev.evaluate(shared.and(goals.get(i)));
                     for (int j = 0; j < selectors.size(); j++)
-                        if (inst.tuples(selectors.get(j)).isEmpty() == (j == i)) c.modelOk = false;
+                        if (state0.tuples(selectors.get(j)).isEmpty() == (j == i)) c.modelOk = false;
+                } catch (Exception e) {
+                    c.error = "incremental: " + e;
+                    it.remove();
                 }
-            } catch (Exception e) {
-                c.error = "incremental: " + e;
             }
         }
+        // UNSAT only when UNSAT at every length.
+        for (int i : open) group.get(i).incremental = false;
         return factory.translations();
     }
 
@@ -317,7 +360,8 @@ public final class AlloyBatch {
     static String optionsKey(ExtendedOptions o) {
         return "sym=" + o.symmetryBreaking() + " sk=" + o.skolemDepth() + " bw=" + o.bitwidth()
                 + " enc=" + o.intEncoding() + " noOverflow=" + o.noOverflow() + " sharing=" + o.sharing()
-                + " decomposed=" + o.decomposed() + " temporal=" + o.temporal() + " unbounded=" + o.unbounded();
+                + " decomposed=" + o.decomposed() + " temporal=" + o.temporal() + " unbounded=" + o.unbounded()
+                + " trace=" + o.minTraceLength() + ".." + o.maxTraceLength();
     }
 
     static String sat(Boolean b) { return b == null ? "-" : b ? "SAT" : "UNSAT"; }
