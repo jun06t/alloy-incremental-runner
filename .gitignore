@@ -35,3 +35,6 @@ results/raw/
 
 # Release jars (scripts/build-jar.sh)
 dist/
+
+# Lint tools (scripts/lint.sh)
+.lint/

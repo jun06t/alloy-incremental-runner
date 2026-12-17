@@ -32,27 +32,31 @@ public final class Bench {
     record Run(long parseNs, AlloyBatch.Stats st) {}
 
     public static void main(String[] args) throws Exception {
-        String engine = null, file = null;
-        int warmup = 2, runs = 5;
+        String engine = null;
+        String file = null;
+        int warmup = 2;
+        int runs = 5;
         Integer skolemDepth = null;
+        AlloyBatch.Settings settings = AlloyBatch.Settings.fromEnv().withVerbose(false).withCheckModels(false);
         for (String a : args) {
             if (a.startsWith("--engine=")) engine = a.substring(9);
             else if (a.startsWith("--warmup=")) warmup = Integer.parseInt(a.substring(9));
             else if (a.startsWith("--runs=")) runs = Integer.parseInt(a.substring(7));
-            else if (a.startsWith("--batch-size=")) AlloyBatch.batchSize = Integer.parseInt(a.substring(13));
+            else if (a.startsWith("--batch-size=")) settings = settings.withBatchSize(Integer.parseInt(a.substring(13)));
             else if (a.startsWith("--skolem-depth=")) skolemDepth = Integer.parseInt(a.substring(15));
             else file = a;
         }
-        if (file == null || !(("standard".equals(engine)) || "incremental".equals(engine))) {
+        if (file == null || !("standard".equals(engine) || "incremental".equals(engine))) {
             System.err.println("usage: Bench --engine=standard|incremental [--warmup=2] [--runs=5] [--batch-size=N] file.als");
             System.exit(2);
         }
-        AlloyBatch.verbose = false;
-        AlloyBatch.checkModels = false;
 
         List<Run> measured = new ArrayList<>();
         String answers = "";
-        int commands = 0, sat = 0, unsat = 0, errors = 0;
+        int commands = 0;
+        int sat = 0;
+        int unsat = 0;
+        int errors = 0;
         for (int i = 0; i < warmup + runs; i++) {
             long p0 = System.nanoTime();
             CompModule module = CompUtil.parseEverything_fromFile(A4Reporter.NOP, null, file);
@@ -61,15 +65,17 @@ public final class Bench {
             AlloyBatch.Stats st = new AlloyBatch.Stats();
             A4Options opt = new A4Options();
             if (skolemDepth != null) opt.skolemDepth = skolemDepth;
-            if (engine.equals("standard")) AlloyBatch.runStandard(cmds, module, opt, st);
-            else AlloyBatch.runIncremental(cmds, module, opt, st);
+            if ("standard".equals(engine)) AlloyBatch.runStandard(cmds, module, opt, st);
+            else AlloyBatch.runIncremental(cmds, module, opt, st, settings);
             if (i >= warmup) measured.add(new Run(parseNs, st));
 
             StringBuilder sb = new StringBuilder();
             commands = cmds.size();
-            sat = unsat = errors = 0;
+            sat = 0;
+            unsat = 0;
+            errors = 0;
             for (AlloyBatch.Cmd c : cmds) {
-                Boolean r = engine.equals("standard") ? c.baseline : c.incremental;
+                Boolean r = "standard".equals(engine) ? c.baseline : c.incremental;
                 if (c.error != null || r == null) { sb.append('E'); errors++; }
                 else if (r) { sb.append('S'); sat++; }
                 else { sb.append('U'); unsat++; }
@@ -80,7 +86,7 @@ public final class Bench {
         System.out.println("{"
                 + q("file") + ":" + q(file) + ","
                 + q("engine") + ":" + q(engine) + ","
-                + q("batchSize") + ":" + AlloyBatch.batchSize + ","
+                + q("batchSize") + ":" + settings.batchSize() + ","
                 + q("warmup") + ":" + warmup + "," + q("runs") + ":" + runs + ","
                 + q("commands") + ":" + commands + "," + q("sat") + ":" + sat + "," + q("unsat") + ":" + unsat + ","
                 + q("errors") + ":" + errors + ","

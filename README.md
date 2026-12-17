@@ -224,6 +224,7 @@ The individual PoC steps and the tests:
 
 ```bash
 scripts/test.sh     # all differential tests (also run in CI)
+scripts/lint.sh     # static analysis: javac -Xlint -Werror, Error Prone and PMD (also run in CI)
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
@@ -261,7 +262,9 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
   Bench.java              Step 5: time one engine on one file (JSON line)
-  AlloyTest.java          Step 6: the alloy-test CLI
+  AlloyTest.java          Step 6: the alloy-test CLI (runs the files)
+  CliOptions.java         alloy-test options, parsed into a record
+  TestReport.java         alloy-test output: progress lines, details, summary, JSON
   KnownFailures.java      --known-failures lists
   SolutionFiles.java      solution files and receipt.json in the format of alloy exec
 bin/alloy-test            CLI wrapper (builds the jar when sources changed)
@@ -269,6 +272,8 @@ scripts/build-jar.sh      builds dist/alloy-test-<VERSION>.jar and its SHA-256
 VERSION                   release version; the tag vX.Y.Z must match it
 .github/workflows/        test.yml (tests on push and PRs), release.yml (release on tag)
 scripts/test.sh           differential tests, run in CI
+scripts/lint.sh           Error Prone and PMD (downloaded into .lint/, SHA-256 checked), run in CI
+config/pmd-ruleset.xml    PMD rules; each excluded rule says why
 benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py, order_check.py
 fixtures/static/          static Alloy models with expect values
 fixtures/temporal/        temporal (Alloy 6) models with expect values
