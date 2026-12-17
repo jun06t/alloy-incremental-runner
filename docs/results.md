@@ -134,9 +134,9 @@ so the comparison does detect a wrong mapping.
 
 ```bash
 F="fixtures/static/owner.als fixtures/static/graph.als fixtures/static/misc.als"
-scripts/run-class.sh AlloyBatch $F
-scripts/run-class.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
-DEBUG_GROUPS=1 scripts/run-class.sh AlloyBatch $F      # print group keys
+scripts/run-class.sh CompareEngines $F
+scripts/run-class.sh CompareEngines --corrupt-mapping $F   # must FAIL (exit 1)
+DEBUG_GROUPS=1 scripts/run-class.sh CompareEngines $F      # print group keys
 ```
 
 ### Route taken: B (selectors injected at the Kodkod level)
@@ -237,8 +237,8 @@ rotating selectors cannot change the answer.
 
 ```bash
 F="fixtures/static/*.als fixtures/temporal/*.als"
-scripts/run-class.sh AlloyBatch $F
-scripts/run-class.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
+scripts/run-class.sh CompareEngines $F
+scripts/run-class.sh CompareEngines --corrupt-mapping $F   # must FAIL (exit 1)
 ```
 
 ### How Pardinus solves a temporal command

@@ -43,7 +43,7 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
    （SAT4J のインクリメンタル求解）。
 5. SAT の場合は、取り出した解が facts とその命令の goal を満たすかを確認します。
    `bin/alloy-test` は、得られた判定を `expect` と比べます。標準の Alloy は
-   実行し直しません。標準の Alloy との比較は、比較用のテスト（`AlloyBatch`、
+   実行し直しません。標準の Alloy との比較は、比較用のテスト（`EngineComparisonTest`、
    `scripts/test.sh`）で、全命令について行います。
 
 時間モデルは、Pardinus と同じく trace の長さごとに1回ずつ変換され、その長さの CNF で
@@ -217,19 +217,20 @@ SAT か UNSAT かは解ファイルの有無ではなく `alloyTest.satisfiable`
 PoC の各 Step とテストは次のコマンドで実行できます。
 
 ```bash
-scripts/test.sh     # 標準の Alloy と比べるテストをすべて実行する（CI でも実行）
+scripts/test.sh     # テストをすべて実行する（CI でも実行）。./gradlew test と、以下の確認
+./gradlew test      # JUnit だけを実行する：全 fixture での両エンジンの比較と、CLI のテスト
 ./gradlew jar       # dist/alloy-test-<VERSION>.jar を作る
 ./gradlew -Plint lint   # 静的解析：Error Prone（JDK 21 以上）付きの javac -Werror と PMD（CI でも実行）
 
 scripts/run-class.sh SatSmoke                            # Step 1
 scripts/run-class.sh KodkodSmoke                         # Step 2
-scripts/run-class.sh AlloyBatch fixtures/static/*.als     # Step 3
-scripts/run-class.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+scripts/run-class.sh CompareEngines fixtures/static/*.als     # Step 3
+scripts/run-class.sh CompareEngines fixtures/temporal/*.als   # Step 4
 benchmarks/run.sh                                        # Step 5（他の Java のプロセスがないときに実行する）
 ```
 
 実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
-`KodkodSmoke` と `AlloyBatch` に `--corrupt-mapping` を付けると、必ず失敗するはずの
+`KodkodSmoke` と `CompareEngines` に `--corrupt-mapping` を付けると、必ず失敗するはずの
 確認用の実行になります。
 
 `scripts/run-class.sh` は、Gradle でコンパイルし、指定した main クラス（パッケージ
@@ -239,8 +240,8 @@ benchmarks/run.sh                                        # Step 5（他の Java 
 | --- | --- |
 | `JAVA_XMX` | 最大ヒープ（既定値 `2g`） |
 | `LOWPRIO=1` | CPU 優先度を最低にして実行します（`nice`、macOS では `taskpolicy -b` も使用）。同じマシンの他の作業に影響を与えないためのものです。計測値が変わるので、ベンチマークでは使いません。 |
-| `DEBUG_GROUPS=1` | `AlloyBatch` が命令のグループ分けを表示します |
-| `DEBUG_SOLVE=1` | `AlloyBatch` が、共有した CNF での命令ごとの求解時間を表示します |
+| `DEBUG_GROUPS=1` | `CompareEngines` が命令のグループ分けを表示します |
+| `DEBUG_SOLVE=1` | `CompareEngines` が、共有した CNF での命令ごとの求解時間を表示します |
 | `PRE_SKOLEMIZE=0` | 命令ごとの skolem 化を止めます（比較用。大幅に遅くなります） |
 
 ## 構成
@@ -251,7 +252,7 @@ src/main/java/io/github/jun06t/alloytest/   CLI とエンジン（リリース�
   CapturingFactory.java   Kodkod に渡す SATFactory。変換回数を数える
   AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
   CountingSat4jFactory.java  Alloy 既定の SAT4J Solver。変換回数を数える（比較用）
-  AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
+  AlloyBatch.java         Step 3-4：2つのエンジン（共有した CNF と標準の Alloy）と比較用の compare()
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
   AlloyTest.java          Step 6：alloy-test CLI（ファイルを実行する）
   CliOptions.java         alloy-test のオプションを record に読み込む
@@ -261,15 +262,19 @@ src/main/java/io/github/jun06t/alloytest/   CLI とエンジン（リリース�
 experiments/java/io/github/jun06t/alloytest/  PoC の検証用（jar には入らない）
   SatSmoke.java           Step 1
   KodkodSmoke.java        Step 2
+  CompareEngines.java     Step 3-4：両エンジンの答えを命令ごとに表で比べる（ベンチマーク、order_check 用）
   Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
-build.gradle.kts          Gradle のビルド：jar、lint（Error Prone、PMD）。gradlew は wrapper
+src/test/java/io/github/jun06t/alloytest/   JUnit のテスト
+  EngineComparisonTest.java  全 fixture とベンチマークのモデルでの両エンジンの比較、fallback、確認用の失敗
+  AlloyTestCliTest.java   CLI：終了コード、出力、--json、--known-failures、--output
+build.gradle.kts          Gradle のビルド：jar、test、lint（Error Prone、PMD）。gradlew は wrapper
 scripts/                  setup.sh（Alloy の jar の取得とハッシュ照合）、java.sh（java の実行用）、
                           run-class.sh（main クラスを1つ実行する）
 bin/alloy-test            CLI の実行用スクリプト（ソースが変わったときに jar を作り直す）
 scripts/build-jar.sh      dist/alloy-test-<VERSION>.jar と SHA-256 を作る
 VERSION                   リリースのバージョン。タグ vX.Y.Z と一致させる
 .github/workflows/        test.yml（push と PR でテスト）、release.yml（タグでリリース）
-scripts/test.sh           標準の Alloy と比べるテスト。CI で実行する
+scripts/test.sh           すべてのテスト（JUnit、smoke テスト、alloy exec との出力比較、リリースの jar）。CI で実行する
 config/pmd-ruleset.xml    PMD のルール。除外したルールには理由を書いている
 benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py、order_check.py
 fixtures/static/          expect 付きの静的な Alloy モデル

@@ -44,7 +44,7 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
    its selector (SAT4J's incremental solving).
 5. For SAT answers, check that the decoded instance satisfies the facts and that
    command's goal. `bin/alloy-test` then compares the answer with `expect`.
-   It does not run standard Alloy again. The differential tests (`AlloyBatch`,
+   It does not run standard Alloy again. The differential tests (`EngineComparisonTest`,
    `scripts/test.sh`) also run standard Alloy and compare every answer with it.
 
 Temporal models are translated once per trace length, as Pardinus does, and every
@@ -224,19 +224,20 @@ for the same file and options, apart from run times and the `alloyTest` objects.
 The individual PoC steps and the tests:
 
 ```bash
-scripts/test.sh     # all differential tests (also run in CI)
+scripts/test.sh     # all tests (also run in CI): ./gradlew test, then the checks below
+./gradlew test      # JUnit only: both engines on every fixture, and the CLI
 ./gradlew jar       # dist/alloy-test-<VERSION>.jar
 ./gradlew -Plint lint   # javac -Werror with Error Prone (JDK 21+) and PMD (also run in CI)
 
 scripts/run-class.sh SatSmoke                            # Step 1
 scripts/run-class.sh KodkodSmoke                         # Step 2
-scripts/run-class.sh AlloyBatch fixtures/static/*.als     # Step 3
-scripts/run-class.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+scripts/run-class.sh CompareEngines fixtures/static/*.als     # Step 3
+scripts/run-class.sh CompareEngines fixtures/temporal/*.als   # Step 4
 benchmarks/run.sh                                        # Step 5 (no other Java process running)
 ```
 
 Each run prints a table per command and exits with 1 if any answer differs.
-Add `--corrupt-mapping` to `KodkodSmoke` or `AlloyBatch` to run the negative control,
+Add `--corrupt-mapping` to `KodkodSmoke` or `CompareEngines` to run the negative control,
 which must fail.
 
 `scripts/run-class.sh` compiles with Gradle and runs the given main class (package
@@ -246,8 +247,8 @@ which must fail.
 | --- | --- |
 | `JAVA_XMX` | Max heap (default `2g`) |
 | `LOWPRIO=1` | Lowest CPU priority (`nice`, plus `taskpolicy -b` on macOS), so experiments do not disturb other work. Do not use it for benchmarks. |
-| `DEBUG_GROUPS=1` | `AlloyBatch` prints how commands were grouped |
-| `DEBUG_SOLVE=1` | `AlloyBatch` prints the solve time of each command on the shared CNF |
+| `DEBUG_GROUPS=1` | `CompareEngines` prints how commands were grouped |
+| `DEBUG_SOLVE=1` | `CompareEngines` prints the solve time of each command on the shared CNF |
 | `PRE_SKOLEMIZE=0` | Turn off per-goal skolemization (for comparison only; much slower) |
 
 ## Layout
@@ -258,7 +259,7 @@ src/main/java/io/github/jun06t/alloytest/   the CLI and its engine (in the relea
   CapturingFactory.java   SATFactory handed to Kodkod; counts translations
   AlloyFrame.java         Kodkod problem that Alloy builds for a command
   CountingSat4jFactory.java  Alloy's default SAT4J solver, counting translations (baseline)
-  AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
+  AlloyBatch.java         Steps 3-4: both engines (shared CNF and standard Alloy) and compare()
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
   AlloyTest.java          Step 6: the alloy-test CLI (runs the files)
   CliOptions.java         alloy-test options, parsed into a record
@@ -268,15 +269,19 @@ src/main/java/io/github/jun06t/alloytest/   the CLI and its engine (in the relea
 experiments/java/io/github/jun06t/alloytest/  PoC experiments (not in the jar)
   SatSmoke.java           Step 1
   KodkodSmoke.java        Step 2
+  CompareEngines.java     Steps 3-4: table comparing both engines per command (benchmarks, order_check)
   Bench.java              Step 5: time one engine on one file (JSON line)
-build.gradle.kts          Gradle build: jar, lint (Error Prone, PMD); gradlew is the wrapper
+src/test/java/io/github/jun06t/alloytest/   JUnit tests
+  EngineComparisonTest.java  both engines on every fixture and benchmark model, fallback, negative control
+  AlloyTestCliTest.java   the CLI: exit codes, output, --json, --known-failures, --output
+build.gradle.kts          Gradle build: jar, test, lint (Error Prone, PMD); gradlew is the wrapper
 scripts/                  setup.sh (Alloy jar download + hash check), java.sh (java wrapper),
                           run-class.sh (run one main class)
 bin/alloy-test            CLI wrapper (builds the jar when sources changed)
 scripts/build-jar.sh      builds dist/alloy-test-<VERSION>.jar and its SHA-256
 VERSION                   release version; the tag vX.Y.Z must match it
 .github/workflows/        test.yml (tests on push and PRs), release.yml (release on tag)
-scripts/test.sh           differential tests, run in CI
+scripts/test.sh           all tests (JUnit, smoke tests, alloy exec output, release jar), run in CI
 config/pmd-ruleset.xml    PMD rules; each excluded rule says why
 benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py, order_check.py
 fixtures/static/          static Alloy models with expect values
