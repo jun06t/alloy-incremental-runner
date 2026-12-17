@@ -53,7 +53,9 @@ command that is still open is solved on each length's CNF.
 Some commands run with standard Alloy instead, and are reported as `fallback`:
 
 - commands that are not supported, for example greedy commands with a parent;
-- commands whose shared CNF fails to build or solve, out-of-memory errors included.
+- commands whose shared CNF fails to build or solve, out-of-memory errors included;
+- a command whose answer on the shared CNF cannot be checked against the model (the others keep
+  the shared CNF).
 
 Sharing a CNF saves translations, but a solve on the shared CNF can be much slower than in
 standard Alloy, because each goal is reached through its selector. Three rules send commands
