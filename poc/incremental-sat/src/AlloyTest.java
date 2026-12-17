@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,7 +70,7 @@ public final class AlloyTest {
     // ---- options ----
     static String engine = "incremental", json = null, output = null, solutions = "failed", type = "table",
             commandFilter = null;
-    static boolean checkModels = true, quiet = false, verbose = false, color = true;
+    static boolean checkModels = true, quiet = false, verbose = false, color = true, singleFile = false;
     static int repeat = 1;
     static final KnownFailures known = new KnownFailures();
     /** Created in parseArgs, after the log level is set (A4Options loads the solvers, which log). */
@@ -98,6 +97,8 @@ public final class AlloyTest {
         List<String> files = new ArrayList<>();
         for (String p : paths) files.addAll(alsFiles(Paths.get(p)));
         if (files.isEmpty()) usage("no .als files under " + paths);
+        // One .als file given: write into DIR itself, as `alloy exec -o DIR file.als` does.
+        singleFile = paths.size() == 1 && Files.isRegularFile(Paths.get(paths.get(0)));
 
         PrintStream out = System.out;
         List<Row> rows = new ArrayList<>();
@@ -154,7 +155,7 @@ public final class AlloyTest {
                 case "-s", "--solver" -> solver = v != null ? v : next(args, ++i, a);
                 case "-n", "--nooverflow" -> noOverflow = true;
                 case "-q", "--quiet" -> quiet = true;
-                case "-f", "--force" -> { /* output directories are always recreated */ }
+                case "-f", "--force" -> { /* earlier output is always replaced */ }
                 case "-e", "--evaluator" -> usage("-e/--evaluator (interactive) is not supported by alloy-test");
                 case "-h", "--help" -> usage(null);
                 default -> {
@@ -261,7 +262,7 @@ public final class AlloyTest {
                             A4Options opt, long[] solutionNs) {
         File dir = outputDir(file);
         try {
-            deleteRecursively(dir.toPath());
+            clearOutput(dir.toPath());
             SolutionFiles writer = new SolutionFiles(type);
             List<SolutionFiles.CommandResult> results = new ArrayList<>();
             for (AlloyBatch.Cmd c : cmds) {
@@ -296,8 +297,12 @@ public final class AlloyTest {
         throw new IllegalStateException("no row for command " + commandIndex);
     }
 
-    /** OUTPUT/&lt;path of the .als file without .als&gt;, relative to the current directory when possible. */
+    /**
+     * OUTPUT itself when one .als file is given (as `alloy exec -o`); otherwise
+     * OUTPUT/&lt;path of the .als file without .als&gt;, relative to the current directory when possible.
+     */
     static File outputDir(String file) {
+        if (singleFile) return new File(output);
         Path abs = Paths.get(file).toAbsolutePath().normalize();
         Path cwd = Paths.get("").toAbsolutePath();
         Path rel = abs.startsWith(cwd) ? cwd.relativize(abs) : abs.getFileName();
@@ -468,10 +473,18 @@ public final class AlloyTest {
         }
     }
 
-    static void deleteRecursively(Path p) throws IOException {
-        if (!Files.exists(p)) return;
-        try (Stream<Path> s = Files.walk(p)) {
-            for (Path x : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(x);
+    /**
+     * Removes the files an earlier run wrote into dir (receipt.json and *-solution-*), so that
+     * no stale solution file is left. Other files and subdirectories are kept: dir may be
+     * a directory the user also uses for other things (e.g. -o .).
+     */
+    static void clearOutput(Path dir) throws IOException {
+        if (!Files.isDirectory(dir)) return;
+        try (Stream<Path> s = Files.list(dir)) {
+            for (Path x : s.filter(Files::isRegularFile).toList()) {
+                String n = x.getFileName().toString();
+                if (n.equals("receipt.json") || n.matches(".+-solution-\\d+\\.(txt|md|json|xml)")) Files.delete(x);
+            }
         }
     }
 
@@ -546,8 +559,9 @@ public final class AlloyTest {
                   --no-check-models       skip evaluating decoded instances (incremental)
 
                 Alloy options (names of `alloy exec`):
-                  -o, --output DIR        write DIR/<path of the .als without .als>/ with receipt.json and
-                                          solution files, in the format of `alloy exec --output`
+                  -o, --output DIR        write receipt.json and solution files in the format of
+                                          `alloy exec --output`: into DIR for one .als file, else into
+                                          DIR/<path of the .als without .als>/
                   -t, --type T            solution file type: none, text, table (default), json, xml
                   -c, --command C         only the command with this index, or labels matching this glob
                   -r, --repeat N          solutions per command in solution files (0 = all; default 1)
@@ -557,7 +571,8 @@ public final class AlloyTest {
                   -u, --unrolls N         recursion unrolls (default -1)
                   -n, --nooverflow        exclude models with arithmetic overflow
                   -q, --quiet             no per-file progress lines
-                  -f, --force             accepted; output directories are always recreated
+                  -f, --force             accepted; receipt.json and solution files of earlier runs
+                                          are always replaced
 
                 exit code: 0 no FAIL/XPASS/ERROR, 1 otherwise, 2 usage error""");
         System.exit(problem == null ? 0 : 2);

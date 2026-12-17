@@ -88,7 +88,7 @@ python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["summary"]; asser
 # CLI: known failures (XFAIL / XPASS), solution files only for FAIL/XFAIL/XPASS SAT commands
 expect_exit 1 cli-known-failures     $CLI run --known-failures fixtures/runner/known-failures.txt -o "$OUT/kf" \
                                          --json "$OUT/kf.json" fixtures/runner/library.als
-python3 -I - "$OUT/kf.json" "$OUT/kf/fixtures/runner/library" <<'PY' || fail "cli-known-failures"
+python3 -I - "$OUT/kf.json" "$OUT/kf" <<'PY' || fail "cli-known-failures"
 import json, pathlib, sys
 r = json.load(open(sys.argv[1]))
 got = {c["label"]: c["result"] for c in r["commands"]}
@@ -119,10 +119,26 @@ for t in text xml table json; do
   for f in fixtures/runner/library.als fixtures/temporal/jobs.als fixtures/static/graph.als; do
     stem=$(basename "$f" .als)
     java -jar .alloy/org.alloytools.alloy.dist.jar exec -q -f -t "$t" -o "$OUT/exec-$t/$stem" "$f" > /dev/null 2>&1 || true
-    $CLI run --solutions all -t "$t" -o "$OUT/at-$t" "$f" > /dev/null 2>&1 || true
-    expect_exit 0 "exec-compat-$t-$stem" python3 -I scripts/compare_exec_output.py "$OUT/exec-$t/$stem" "$OUT/at-$t/$(dirname "$f")/$stem"
+    $CLI run --solutions all -t "$t" -o "$OUT/at-$t/$stem" "$f" > /dev/null 2>&1 || true
+    expect_exit 0 "exec-compat-$t-$stem" python3 -I scripts/compare_exec_output.py "$OUT/exec-$t/$stem" "$OUT/at-$t/$stem"
   done
 done
+
+# CLI: --output with several files gives one directory per file; a rerun replaces only
+# receipt.json and solution files, and keeps other files
+mkdir -p "$OUT/multi/fixtures/runner/library"
+touch "$OUT/multi/keep.txt" "$OUT/multi/fixtures/runner/library/Old-solution-0.md"
+$CLI run --known-failures fixtures/runner/known-failures.txt -o "$OUT/multi" fixtures/runner fixtures/static/owner.als > /dev/null 2>&1 || true
+python3 -I - "$OUT/multi" <<'PY' || fail "cli-output-layout"
+import pathlib, sys
+d = pathlib.Path(sys.argv[1])
+lib = sorted(p.name for p in (d / "fixtures/runner/library").iterdir())
+assert lib == ["EveryBookHasLoan-solution-0.md", "LoanExists-solution-0.md", "NoLoanAtAll-solution-0.md", "receipt.json"], lib
+assert sorted(p.name for p in (d / "fixtures/static/owner").iterdir()) == ["receipt.json"]
+assert (d / "keep.txt").exists()
+print("   one directory per file; stale solution removed; other files kept")
+PY
+ok "cli-output-layout"
 
 # CLI: usage errors exit 2
 expect_exit 2 cli-usage              $CLI run --engine nope fixtures

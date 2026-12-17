@@ -172,7 +172,7 @@ unnoticed. `ERROR` is never turned into `XFAIL`.
 
 | Option | Meaning |
 | --- | --- |
-| `-o`, `--output DIR` | write `DIR/<path of the .als without .als>/` (see below) |
+| `-o`, `--output DIR` | write `receipt.json` and solution files (see below) |
 | `-t`, `--type T` | solution file type: `none`, `text`, `table` (default), `json`, `xml` |
 | `-c`, `--command C` | only the command with this index, or labels matching this glob |
 | `-r`, `--repeat N` | solutions per command in solution files (`0` = all; default 1) |
@@ -182,7 +182,7 @@ unnoticed. `ERROR` is never turned into `XFAIL`.
 | `-u`, `--unrolls N` | recursion unrolls (default -1) |
 | `-n`, `--nooverflow` | exclude models with arithmetic overflow |
 | `-q`, `--quiet` | no per-file lines |
-| `-f`, `--force` | accepted; output directories are always recreated |
+| `-f`, `--force` | accepted; files of an earlier run are always replaced |
 
 Differences from `alloy exec` 6.2.0:
 
@@ -195,8 +195,11 @@ Runner options: `--engine incremental|baseline`, `--batch-size N`, `--known-fail
 
 ### Output directory
 
-With `--output DIR`, each `.als` file gets a directory in the format of
-`alloy exec --output`: `receipt.json` and `<command label>-solution-<n>.<txt|md|json|xml>`.
+With `--output DIR`, `receipt.json` and `<command label>-solution-<n>.<txt|md|json|xml>`
+are written in the format of `alloy exec --output`. When the only PATH is one `.als` file,
+they go into `DIR` itself, as with `alloy exec`. Otherwise each file gets
+`DIR/<path of the .als without .als>/`. Before writing, `receipt.json` and
+`*-solution-*` files of an earlier run are deleted from that directory; other files are kept.
 The shared CNF does not produce Alloy instances, so solution files are written by solving
 the command again with standard Alloy, which costs one translation per written command.
 `--solutions` chooses which commands get solution files:
