@@ -21,6 +21,7 @@ import kodkod.engine.Evaluator;
 import kodkod.engine.config.ExtendedOptions;
 import kodkod.engine.fol2sat.Translation;
 import kodkod.engine.fol2sat.Translator;
+import kodkod.engine.satlab.SATFactory;
 import kodkod.engine.ltl2fol.TemporalTranslator;
 import kodkod.instance.Instance;
 import kodkod.instance.PardinusBounds;
@@ -187,7 +188,7 @@ public final class AlloyBatch {
         long t0 = System.nanoTime();
         CountingSat4jFactory counter = new CountingSat4jFactory();
         A4Options baseOpt = opt.dup();
-        baseOpt.solver = counter;
+        if (isSat4j(opt)) baseOpt.solver = counter;   // other solvers run as chosen, without counting
         for (Cmd c : cmds) {
             long c0 = System.nanoTime();
             try {
@@ -219,6 +220,10 @@ public final class AlloyBatch {
 
         Map<String, List<Cmd>> groups = new LinkedHashMap<>();
         for (Cmd c : cmds) {
+            if (!isSat4j(opt)) {
+                c.unsupported = "solver " + opt.solver.id() + ": the shared CNF needs SAT4J";
+                continue;
+            }
             try {
                 c.unsupported = unsupported(c.command);
                 if (c.unsupported == null) c.goal = splitGoal(c.command, facts);
@@ -272,7 +277,7 @@ public final class AlloyBatch {
             CountingSat4jFactory counter = new CountingSat4jFactory();
             boolean temporalModule = isTemporal(module);
             A4Options fbOpt = opt.dup();
-            fbOpt.solver = counter;
+            if (isSat4j(opt)) fbOpt.solver = counter;
             for (Cmd c : rest) {
                 c.engine = "fallback";
                 st.fallback++;
@@ -314,6 +319,13 @@ public final class AlloyBatch {
         CapturingFactory factory = new CapturingFactory(false);
         ExtendedOptions options = frame.options().clone();
         options.setSolver(factory);
+
+        // Pardinus keeps some bounds symbolic (for example a subset sig as "in Book") and
+        // resolves them inside Translator, adding a formula. The goals are skolemized
+        // before translation, so resolve them here first, exactly as Translator does
+        // (Translator then finds nothing left to resolve). Temporal bounds are expanded
+        // per trace length later and are left to Translator.
+        if (!options.temporal() && !bounds.resolved()) shared = shared.and(bounds.resolve(options.reporter()));
 
         // Skolemize each static goal on its own, sharing skolem relations between
         // goals (see SkolemSlots for why both are needed). Temporal goals are left
@@ -437,6 +449,11 @@ public final class AlloyBatch {
         // UNSAT only when UNSAT at every length.
         for (int i : open) group.get(i).incremental = false;
         st.translations += factory.translations();
+    }
+
+    /** True if the chosen solver is Alloy's default SAT4J (the only one the shared CNF supports). */
+    static boolean isSat4j(A4Options opt) {
+        return opt.solver == null || opt.solver.id().equals(SATFactory.DEFAULT.id());
     }
 
     /** True if the module declares a var sig or var field (Alloy 6). */

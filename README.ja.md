@@ -116,11 +116,99 @@ bin/alloy-test run fixtures/ --json report.json    # 機械可読なレポート
 `bin/alloy-test` は、初回と、ソースが jar より新しいときに、`scripts/build-jar.sh` で
 `dist/alloy-test-<VERSION>.jar` を作ります。
 
-命令ごとに1行出力されます。結果は `PASS`、`FAIL`、`ERROR`（答えが得られなかった。UNSAT としては
-扱わない）、`NOEXPECT` のいずれかで、使ったエンジン（`incremental`、`fallback`、`baseline`）も
-表示されます。`FAIL` か `ERROR` が1件でもあれば、終了コードは 1 になります。共有した CNF で扱えない
-命令は標準の Alloy で実行され、`fallback` と表示されます。他のオプション：`--batch-size N`、
-`--no-check-models`、`--verbose`。
+### 出力
+
+`alloy-test run` は、ユニットテストのランナーと同じように、ファイルごとに1行を出力し、
+確認が必要な命令だけ詳しく表示します。
+
+```txt
+fixtures/static/graph.als .............. ok (14)
+fixtures/runner/library.als F.xX.F FAIL (6)
+
+FAIL  fixtures/runner/library.als:25  Check EveryBookHasLoan for 3 expect 0
+      expected UNSAT, got SAT
+      counterexample: out/fixtures/runner/library/EveryBookHasLoan-solution-0.md
+XFAIL fixtures/runner/library.als:27  Run LoanExists for 3 expect 0
+      expected UNSAT, got SAT  [known failure: expect is wrong on purpose (XFAIL)]
+      instance: out/fixtures/runner/library/LoanExists-solution-0.md
+XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
+      matched expect (SAT) but is in --known-failures (...); remove it from the list
+...
+
+20 commands in 2 files: 16 passed, 2 failed, 1 xfail, 1 xpass, 0 errors
+(0.21s, engine incremental, 6 translations, 6 shared CNFs, 0 fallback, 0.02s writing solutions)
+```
+
+| 記号 | 結果 | 意味 |
+| --- | --- | --- |
+| `.` | `PASS` | 答えが `expect` と一致した |
+| `F` | `FAIL` | 答えが `expect` と違った |
+| `x` | `XFAIL` | `expect` と違ったが、`--known-failures` に載っている |
+| `X` | `XPASS` | `expect` と一致したが、`--known-failures` に載っている（一覧が古い） |
+| `E` | `ERROR` | 答えが得られなかった（構文エラー、Solver のエラーなど）。UNSAT としては扱わない |
+| `?` | `NOEXPECT` | 命令に `expect` がない |
+
+`FAIL`、`XPASS`、`ERROR` が1件でもあれば終了コードは 1、使い方の誤りは 2、それ以外は 0 です。
+`--verbose` を付けると、全命令の表が使ったエンジン（`incremental`、`fallback`、`baseline`）付きで
+表示されます。`--json FILE` を付けると、すべての結果が JSON で書き出されます。色は端末に出力するときだけ
+付き、`NO_COLOR` が設定されているときと `--no-color` を付けたときは付きません。
+
+### 既知の失敗
+
+`--known-failures FILE`（複数指定可）には、`expect` と一致しないことが分かっている命令を、
+1行に1つ `<ファイル> <命令のラベル> [理由]` の形式で書きます。`#` 以降はコメントです。ファイルの
+パスは現在のディレクトリからの相対パスで書きます。一覧に載った命令が失敗すると `XFAIL` になり、
+実行全体は失敗しません。一覧に載った命令が成功すると `XPASS`、ファイルにないラベルが載っていると
+`ERROR` になります。そのため、一覧が古くなると気づけます。`ERROR` は `XFAIL` にはなりません。
+
+### `alloy exec` のオプション
+
+`alloy-test run` は、`alloy exec`（Alloy 6.2.0）のオプションを同じ名前で受け付けます。
+
+| オプション | 意味 |
+| --- | --- |
+| `-o`, `--output DIR` | `DIR/<.als を除いたパス>/` に書き出す（後述） |
+| `-t`, `--type T` | 解ファイルの形式：`none`、`text`、`table`（既定）、`json`、`xml` |
+| `-c`, `--command C` | この番号の命令、またはこの glob に一致するラベルの命令だけを実行する |
+| `-r`, `--repeat N` | 解ファイルに書く命令ごとの解の数（`0` はすべて。既定は 1） |
+| `-s`, `--solver S` | SAT Solver（既定は `sat4j`）。共有した CNF には SAT4J が必要なため、他の Solver では全命令を標準の Alloy で実行する |
+| `-y`, `--ymmetry N` | 対称性除去（既定は 20） |
+| `-d`, `--depth N` | skolem の深さ（既定は 0） |
+| `-u`, `--unrolls N` | 再帰の展開回数（既定は -1） |
+| `-n`, `--nooverflow` | 算術オーバーフローを含むモデルを除く |
+| `-q`, `--quiet` | ファイルごとの行を出力しない |
+| `-f`, `--force` | 受け付けるだけ。出力ディレクトリは常に作り直す |
+
+`alloy exec` 6.2.0 との違い：
+
+- `-e`（evaluator）は対話的な機能のため対応していません。
+- `alloy exec` 6.2.0 では `-y` が効かず、`-d` が skolem の深さと対称性の両方を設定します。
+  `alloy-test` では、`-y` は対称性だけ、`-d` は skolem の深さだけを設定します。
+
+ランナーのオプション：`--engine incremental|baseline`、`--batch-size N`、`--known-failures FILE`、
+`--solutions failed|all|none`、`--json FILE`、`--verbose`、`--no-color`、`--no-check-models`。
+
+### 出力ディレクトリ
+
+`--output DIR` を付けると、`.als` ファイルごとに `alloy exec --output` と同じ形式のディレクトリが
+作られます。中身は `receipt.json` と `<命令のラベル>-solution-<n>.<txt|md|json|xml>` です。
+共有した CNF からは Alloy のインスタンスが得られないため、解ファイルは標準の Alloy で命令を解き直して
+書きます。書く命令1つにつき、変換が1回増えます。`--solutions` で、解ファイルを書く命令を選びます。
+
+| `--solutions` | 解ファイルを書く命令 |
+| --- | --- |
+| `failed`（既定） | SAT で、`FAIL`、`XFAIL`、`XPASS` の命令（`check` なら反例） |
+| `all` | SAT のすべての命令（`alloy exec` と同じ） |
+| `none` | なし（`receipt.json` だけ） |
+
+`receipt.json` には `alloy exec` と同じ項目（オプション、sig、命令と `solution` の一覧）が入ります。
+各命令には、さらに `alloyTest` の項目として `satisfiable`（`true`/`false`/`null`）、`result`
+（`PASS`、`FAIL` など）、`engine`、`solutionFiles` が入ります。解ファイルは一部の命令にしか書かれないため、
+SAT か UNSAT かは解ファイルの有無ではなく `alloyTest.satisfiable` で判定してください。
+
+`--solutions all` のとき、解ファイルと `receipt.json` は、同じファイルとオプションで実行した
+`alloy exec` の出力と、実行時間と `alloyTest` の項目を除いて一致します。`scripts/test.sh` が
+`scripts/compare_exec_output.py` を使い、`-t` のすべての形式で確認します。
 
 PoC の各 Step とテストは次のコマンドで実行できます。
 
@@ -164,6 +252,8 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
   Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
   AlloyTest.java          Step 6：alloy-test CLI
+  KnownFailures.java      --known-failures の一覧を読む
+  SolutionFiles.java      alloy exec と同じ形式の解ファイルと receipt.json を書く
 bin/alloy-test            CLI の実行用スクリプト（ソースが変わったときに jar を作り直す）
 scripts/build-jar.sh      dist/alloy-test-<VERSION>.jar と SHA-256 を作る
 VERSION                   リリースのバージョン。タグ vX.Y.Z と一致させる
@@ -173,6 +263,7 @@ benchmarks/               gen.py（モデル生成）、models/、sanity/、run.
 fixtures/static/          expect 付きの静的な Alloy モデル
 fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
 fixtures/errors/          構文エラーを含むファイル（CLI のテスト用）
+fixtures/runner/          わざと誤った expect を含むモデルと、既知の失敗の一覧（CLI のテスト用）
 docs/results.md           各 Step の結果と分かったこと
 ```
 
@@ -188,7 +279,8 @@ docs/results.md           各 Step の結果と分かったこと
 - **Alloy 6.2.0 のみ対応しています。** Alloy には、命令の Kodkod の式と bounds を返す公開 API がありません。
   そのため `AlloyFrame` が、Alloy の非公開メンバー6個をリフレクションで読みます。
   jar は改変していません。他のバージョンの Alloy では修正が必要になる可能性があります。
-- **解（インスタンスと trace）** は Kodkod のレベルで確認しています。Alloy 本来の形式ではまだ表示できません。
+- **解（インスタンスと trace）** は Kodkod のレベルで確認しています。解ファイルは、標準の Alloy で
+  命令を解き直して書きます（「出力ディレクトリ」を参照）。
 - Alloy は `expect 1` の命令で対称性除去を切ります。そのため、`expect 1` の命令は別グループになり、
   再利用できる範囲が狭くなります。
 - **速くなるかはモデルによります。** 1命令の変換が数 ms で終わるモデルでは、共有した CNF の求解に

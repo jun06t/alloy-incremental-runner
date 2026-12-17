@@ -120,10 +120,102 @@ bin/alloy-test run fixtures/ --json report.json    # also write a machine-readab
 `bin/alloy-test` builds `dist/alloy-test-<VERSION>.jar` with `scripts/build-jar.sh` on first
 use and whenever a source file is newer than the jar.
 
-Each command gets one row: `PASS`, `FAIL`, `ERROR` (no answer; never counted as UNSAT) or
-`NOEXPECT`, and the engine used (`incremental`, `fallback` or `baseline`). The exit code is
-1 if any command is `FAIL` or `ERROR`. Commands the shared CNF cannot handle run with
-standard Alloy and are marked `fallback`. Other options: `--batch-size N`, `--no-check-models`, `--verbose`.
+### Output
+
+`alloy-test run` prints one line per file and the details of every command that needs
+attention, like a unit-test runner:
+
+```txt
+fixtures/static/graph.als .............. ok (14)
+fixtures/runner/library.als F.xX.F FAIL (6)
+
+FAIL  fixtures/runner/library.als:25  Check EveryBookHasLoan for 3 expect 0
+      expected UNSAT, got SAT
+      counterexample: out/fixtures/runner/library/EveryBookHasLoan-solution-0.md
+XFAIL fixtures/runner/library.als:27  Run LoanExists for 3 expect 0
+      expected UNSAT, got SAT  [known failure: expect is wrong on purpose (XFAIL)]
+      instance: out/fixtures/runner/library/LoanExists-solution-0.md
+XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
+      matched expect (SAT) but is in --known-failures (...); remove it from the list
+...
+
+20 commands in 2 files: 16 passed, 2 failed, 1 xfail, 1 xpass, 0 errors
+(0.21s, engine incremental, 6 translations, 6 shared CNFs, 0 fallback, 0.02s writing solutions)
+```
+
+| Mark | Result | Meaning |
+| --- | --- | --- |
+| `.` | `PASS` | the answer matches `expect` |
+| `F` | `FAIL` | the answer differs from `expect` |
+| `x` | `XFAIL` | differs from `expect`, and is listed in `--known-failures` |
+| `X` | `XPASS` | matches `expect`, but is listed in `--known-failures` (the list is out of date) |
+| `E` | `ERROR` | no answer (parse error, solver error, ...); never counted as UNSAT |
+| `?` | `NOEXPECT` | the command has no `expect` |
+
+The exit code is 1 if any command is `FAIL`, `XPASS` or `ERROR`, 2 for usage errors, and 0
+otherwise. `--verbose` prints a table of every command, with the engine used (`incremental`,
+`fallback` or `baseline`). `--json FILE` writes all results. Colors are used only on a
+terminal and not when `NO_COLOR` is set or `--no-color` is given.
+
+### Known failures
+
+`--known-failures FILE` (repeatable) lists commands that are expected not to match their
+`expect` value, one per line: `<file> <command label> [reason]`. `#` starts a comment.
+File paths are relative to the current directory. A listed command that fails is `XFAIL`
+and does not fail the run. A listed command that passes is `XPASS`, and a listed label
+that is not a command in the file is an `ERROR`, so the list does not go out of date
+unnoticed. `ERROR` is never turned into `XFAIL`.
+
+### Options of `alloy exec`
+
+`alloy-test run` accepts the options of `alloy exec` (Alloy 6.2.0) with the same names:
+
+| Option | Meaning |
+| --- | --- |
+| `-o`, `--output DIR` | write `DIR/<path of the .als without .als>/` (see below) |
+| `-t`, `--type T` | solution file type: `none`, `text`, `table` (default), `json`, `xml` |
+| `-c`, `--command C` | only the command with this index, or labels matching this glob |
+| `-r`, `--repeat N` | solutions per command in solution files (`0` = all; default 1) |
+| `-s`, `--solver S` | SAT solver (default `sat4j`). The shared CNF needs SAT4J, so other solvers run every command with standard Alloy |
+| `-y`, `--ymmetry N` | symmetry breaking (default 20) |
+| `-d`, `--depth N` | skolem depth (default 0) |
+| `-u`, `--unrolls N` | recursion unrolls (default -1) |
+| `-n`, `--nooverflow` | exclude models with arithmetic overflow |
+| `-q`, `--quiet` | no per-file lines |
+| `-f`, `--force` | accepted; output directories are always recreated |
+
+Differences from `alloy exec` 6.2.0:
+
+- `-e` (evaluator) is interactive and is not supported.
+- In `alloy exec` 6.2.0, `-y` has no effect and `-d` sets both the skolem depth and the
+  symmetry. `alloy-test` applies `-y` to symmetry and `-d` to skolem depth only.
+
+Runner options: `--engine incremental|baseline`, `--batch-size N`, `--known-failures FILE`,
+`--solutions failed|all|none`, `--json FILE`, `--verbose`, `--no-color`, `--no-check-models`.
+
+### Output directory
+
+With `--output DIR`, each `.als` file gets a directory in the format of
+`alloy exec --output`: `receipt.json` and `<command label>-solution-<n>.<txt|md|json|xml>`.
+The shared CNF does not produce Alloy instances, so solution files are written by solving
+the command again with standard Alloy, which costs one translation per written command.
+`--solutions` chooses which commands get solution files:
+
+| `--solutions` | Solution files for |
+| --- | --- |
+| `failed` (default) | SAT commands that are `FAIL`, `XFAIL` or `XPASS` (for a `check`, the counterexample) |
+| `all` | every SAT command, as `alloy exec` writes them |
+| `none` | no command (only `receipt.json`) |
+
+`receipt.json` has the fields of `alloy exec` (options, sigs, and each command with its
+`solution` list). Each command also has an `alloyTest` object: `satisfiable`
+(`true`/`false`/`null`), `result` (`PASS`, `FAIL`, ...), `engine` and `solutionFiles`.
+Because solution files are written only for some commands, read SAT/UNSAT from
+`alloyTest.satisfiable`, not from whether a solution file exists.
+
+With `--solutions all`, the solution files and `receipt.json` equal those of `alloy exec`
+for the same file and options, apart from run times and the `alloyTest` objects.
+`scripts/test.sh` checks this with `scripts/compare_exec_output.py` for every `-t` type.
 
 The individual PoC steps and the tests:
 
@@ -167,6 +259,8 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
   Bench.java              Step 5: time one engine on one file (JSON line)
   AlloyTest.java          Step 6: the alloy-test CLI
+  KnownFailures.java      --known-failures lists
+  SolutionFiles.java      solution files and receipt.json in the format of alloy exec
 bin/alloy-test            CLI wrapper (builds the jar when sources changed)
 scripts/build-jar.sh      builds dist/alloy-test-<VERSION>.jar and its SHA-256
 VERSION                   release version; the tag vX.Y.Z must match it
@@ -176,6 +270,7 @@ benchmarks/               gen.py (model generator), models/, sanity/, run.sh, re
 fixtures/static/          static Alloy models with expect values
 fixtures/temporal/        temporal (Alloy 6) models with expect values
 fixtures/errors/          a file with a syntax error (CLI test)
+fixtures/runner/          a model with wrong expect values and a known-failures list (CLI test)
 docs/results.md           per-step results and findings
 ```
 
@@ -191,8 +286,8 @@ docs/results.md           per-step results and findings
 - **Alloy 6.2.0 only.** Alloy has no public API that returns a command's Kodkod
   formula and bounds. `AlloyFrame` reads six non-public Alloy members by reflection.
   The jar is not modified. Other Alloy versions may need changes.
-- **Instances and traces** are checked at the Kodkod level. They are not yet shown in Alloy's own
-  instance format.
+- **Instances and traces** are checked at the Kodkod level. Solution files are written by
+  solving the command again with standard Alloy (see "Output directory").
 - Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
   groups, which reduces the reuse.
 - **Speed depends on the model.** When each command translates in a few ms, solving the
