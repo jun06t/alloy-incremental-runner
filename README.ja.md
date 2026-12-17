@@ -1,0 +1,130 @@
+# alloy-incremental-runner
+
+[English](README.md) | 日本語
+
+Alloy の多数の `run`/`check` 命令を、命令ごとに CNF へ変換せず、**1回の CNF 変換**で
+実行する実験です。
+
+> **状態：PoC（概念実証）** まだテストランナーとしては使えません。
+
+## 背景
+
+Alloy は、モデル・facts・scope が同じ命令でも、`run`/`check` のたびに
+Kodkod/Pardinus で SAT 問題（CNF）への変換をやり直します。命令の多いテストスイートでは、
+この変換が命令の数だけくり返されます。
+
+このリポジトリでは、同じ条件の命令群で変換を1回にまとめても、
+**標準の Alloy と完全に同じ SAT/UNSAT 判定**が得られるかを確認します。
+目的は変換の再利用で、SAT Solver 自体の高速化ではありません。
+
+## 仕組み
+
+```txt
+facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
+                         │
+                         │  1回だけ CNF に変換（Kodkod/Pardinus）
+                         ▼
+                1つの SAT4J Solver に1つの CNF
+                         │
+   命令 i：assumptions  sel_i = 真、sel_j = 偽（j ≠ i）で求解する
+```
+
+1. Kodkod の bounds とオプション（scope、bitwidth、対称性除去の設定など）が
+   完全に一致する命令を1つのグループにまとめます。
+2. 各命令の goal を取り出します。`run` では述語の本体、`check` では assertion の否定です。
+   goal は、SAT 変数を1つだけ持つ selector relation でガードします。
+3. ガードした問題を1回だけ変換し、各 selector の変数番号を Kodkod の `Translation`
+   から取得します。変数番号を推測することはありません。
+4. 同じ CNF に対し、その命令の selector だけを真にする assumptions を渡して求解します
+   （SAT4J のインクリメンタル求解）。
+5. 各判定を標準の Alloy と比較します。SAT の場合は、取り出した解が facts と
+   その命令の goal を満たすかも確認します。
+
+未対応の命令（時間モデルなど）は、標準の Alloy で実行されます。結果には `fallback` と表示され、
+実行が省略されることはありません。
+
+## 進捗
+
+| Step | 内容 | 状態 |
+| --- | --- | --- |
+| 0 | 環境構築：Alloy 6.2.0 の jar、ハッシュの固定 | 完了 |
+| 1 | SAT4J：1つの Solver で assumptions を変え SAT → UNSAT → SAT | 合格 |
+| 2 | Kodkod：1回の変換で、複数のテストを selector で判定 | 合格 |
+| 3 | Alloy の静的モデルを end-to-end で実行 | 合格 |
+| 4 | Alloy 6 の時間モデル（Pardinus） | 作業中 |
+| 5 | 公開モデルでのベンチマーク | 未着手 |
+| 6 | Go/No-Go の判断、CLI | 未着手 |
+
+ここまでの結果（正しさの確認のみで、ベンチマークではありません）：
+
+- Step 2：5シナリオ・21テストで、標準の Kodkod と判定が一致しました。変換回数は21回から5回に減りました。
+- Step 3：3つの Alloy ファイル・30命令（SAT 18 / UNSAT 12）で、標準の Alloy と `expect` の値に
+  一致しました。変換回数は30回から13回に減りました。
+- selector と変数の対応を意図的にずらすと、比較が失敗します（終了コード 1）。
+
+各 Step の実行コマンド、方法、分かったことは [docs/results.md](docs/results.md)（英語）にあります。
+
+## 使い方
+
+必要なもの：Java 17 以上（`java`、`javac`）、`curl`、`shasum` または `sha256sum`。
+
+```bash
+scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし、SHA-256 を照合する
+
+poc/incremental-sat/run.sh SatSmoke                            # Step 1
+poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
+poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als   # Step 3
+```
+
+実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
+`KodkodSmoke` と `StaticBatch` に `--corrupt-mapping` を付けると、必ず失敗するはずの
+確認用の実行になります。
+
+`poc/incremental-sat/run.sh` は、ソースを Alloy の jar に対してコンパイルし、指定した
+main クラスを `scripts/java.sh` 経由で実行します。`scripts/java.sh` は次の環境変数を読みます。
+
+| 変数 | 意味 |
+| --- | --- |
+| `JAVA_XMX` | 最大ヒープ（既定値 `2g`） |
+| `LOWPRIO=1` | CPU 優先度を最低にして実行します（`nice`、macOS では `taskpolicy -b` も使用）。同じマシンの他の作業に影響を与えないためのものです。計測値が変わるので、ベンチマークでは使いません。 |
+| `DEBUG_GROUPS=1` | `StaticBatch` が命令のグループ分けを表示します |
+
+## 構成
+
+```txt
+scripts/                  setup.sh（jar の取得とハッシュ照合）、java.sh（java の実行用）
+poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツールは未導入）
+  SatSmoke.java           Step 1
+  CapturingSolver.java    SAT4J 上の Kodkod SATSolver。solve(assumptions) を追加
+  CapturingFactory.java   Kodkod に渡す SATFactory。変換回数を数える
+  KodkodSmoke.java        Step 2
+  AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
+  StaticBatch.java        Step 3
+fixtures/static/          expect 付きの静的な Alloy モデル
+docs/results.md           各 Step の結果と分かったこと
+```
+
+## 制限事項
+
+- **Alloy 6.2.0 のみ対応しています。** Alloy には、命令の Kodkod の式と bounds を返す公開 API がありません。
+  そのため `AlloyFrame` が、Alloy の非公開メンバー6個をリフレクションで読みます。
+  jar は改変していません。他のバージョンの Alloy では修正が必要になる可能性があります。
+- **時間モデル**（`var`、LTL 演算子）は、標準の Alloy で実行されます（Step 4 で対応予定）。
+- **解（インスタンス）** は Kodkod のレベルで確認しています。Alloy 本来の形式ではまだ表示できません。
+- Alloy は `expect 1` の命令で対称性除去を切ります。そのため、`expect 1` の命令は別グループになり、
+  再利用できる範囲が狭くなります。
+- CLI と機械可読なレポートはまだありません。
+
+## 参考資料
+
+- Alloy 6.2.0：<https://github.com/AlloyTools/org.alloytools.alloy/tree/v6.2.0>
+- SAT4J：<https://www.sat4j.org/>
+- COMBA, Automated Combinatorial Test Generation for Alloy (ASE 2025)：
+  <https://nmaguirre.github.io/assets/pdf/ase2025b.pdf>。assumptions 付きの SAT 求解でテストを生成しています。
+
+## ライセンス
+
+MIT です。[LICENSE](LICENSE) を参照してください。Alloy の配布 jar はセットアップ時に
+ダウンロードし、このリポジトリでは再配布しません。jar には Kodkod/Pardinus（MIT）と
+SAT4J（jar 内の `LICENSES/SAT4J.txt` によると LGPL 2.1）が含まれます。詳しくは jar の
+`LICENSES/` ディレクトリを参照してください。
