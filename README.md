@@ -53,7 +53,9 @@ command that is still open is solved on each length's CNF.
 Some commands run with standard Alloy instead, and are reported as `fallback`:
 
 - commands that are not supported, for example greedy commands with a parent;
-- commands whose shared CNF fails to build or solve, out-of-memory errors included.
+- commands whose shared CNF fails to build or solve, out-of-memory errors included;
+- a command whose answer on the shared CNF cannot be checked against the model (the others keep
+  the shared CNF).
 
 Sharing a CNF saves translations, but a solve on the shared CNF can be much slower than in
 standard Alloy, because each goal is reached through its selector. Three rules send commands
@@ -69,6 +71,12 @@ to standard Alloy when sharing would not save time. They are reported as `standa
 
 The rules choose only which engine answers a command; they never change an answer. With
 `--min-shared-ms 0 --no-solve-limit`, every group of two or more commands shares one CNF.
+
+A command whose goal declares a variable over a set, such as `check { all rs: set Room | ... }`,
+also runs with standard Alloy (`standard`). Standard Alloy skolemizes the negated assertion
+(`some rs: set Room`) at the top level; on the shared CNF the goal is under its selector, and
+temporal goals are not skolemized, so Kodkod cannot translate it. The other commands of the
+group still share the CNF.
 
 No command is skipped, and an error is never reported as UNSAT.
 

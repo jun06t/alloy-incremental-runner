@@ -1,10 +1,13 @@
 package io.github.jun06t.alloytest;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
@@ -19,8 +22,12 @@ import edu.mit.csail.sdg.parser.CompUtil;
 import edu.mit.csail.sdg.translator.A4Options;
 import edu.mit.csail.sdg.translator.A4Solution;
 import edu.mit.csail.sdg.translator.TranslateAlloyToKodkod;
+import kodkod.ast.Decl;
 import kodkod.ast.Formula;
+import kodkod.ast.Node;
 import kodkod.ast.Relation;
+import kodkod.ast.operator.Multiplicity;
+import kodkod.ast.visitor.AbstractVoidVisitor;
 import kodkod.engine.Evaluator;
 import kodkod.engine.config.ExtendedOptions;
 import kodkod.engine.fol2sat.Translation;
@@ -382,8 +389,7 @@ public final class AlloyBatch {
                     continue;
                 }
                 try {
-                    runGroup("group " + g, chunk, sigs, facts, opt, quiet, st, settings, budgetNs);
-                    st.groups++;
+                    if (runGroup("group " + g, chunk, sigs, facts, opt, quiet, st, settings, budgetNs)) st.groups++;
                 } catch (Exception | OutOfMemoryError e) {
                     // Never guess an answer: the whole chunk is run with standard Alloy instead.
                     for (Cmd c : chunk) c.resetForFallback("shared CNF failed: " + e);
@@ -427,10 +433,11 @@ public final class AlloyBatch {
      * Runs one group: one CNF translation (one per trace length if temporal). A command whose
      * solves take more than {@code budgetNs} in total (rule 3; 0 = no limit) is handed to standard Alloy.
      */
-    static void runGroup(String name, List<Cmd> group, Iterable<Sig> sigs, Expr facts, A4Options opt, A4Reporter rep,
-                         Stats st, Settings settings, long budgetNs) throws ReflectiveOperationException {
+    static boolean runGroup(String name, List<Cmd> chunk, Iterable<Sig> sigs, Expr facts, A4Options opt, A4Reporter rep,
+                            Stats st, Settings settings, long budgetNs) throws ReflectiveOperationException {
         if (settings.failShared()) throw new IllegalStateException("ALLOY_TEST_FAIL_SHARED is set");
         long p0 = System.nanoTime();
+        List<Cmd> group = new ArrayList<>(chunk);   // commands are removed below; the caller's list stays
         Cmd first = group.get(0);
         AlloyFrame frame = new AlloyFrame(rep, opt, sigs, first.command, facts);
         List<Formula> goals = new ArrayList<>();
@@ -462,6 +469,25 @@ public final class AlloyBatch {
                 Formula g = goals.get(i);
                 if (!TemporalTranslator.isTemporal(g)) goals.set(i, slots.skolemize(g));
             }
+        }
+
+        // A goal that still declares a variable over a set (for example "all rs: set Room" in
+        // a check: its negation "some rs: set Room" is skolemized by standard Alloy, but here
+        // it is under its selector, and temporal goals are not skolemized above) cannot be
+        // translated: Kodkod throws HigherOrderDeclException, and the whole group would fall
+        // back. Such commands run with standard Alloy; the others still share the CNF.
+        for (int i = group.size() - 1; i >= 0; i--) {
+            if (!hasHigherOrderDecl(goals.get(i))) continue;
+            group.get(i).toStandard("declares a variable over a set (lone, some or set), which only standard Alloy can skolemize");
+            group.remove(i);
+            goals.remove(i);
+            originalGoals.remove(i);
+        }
+        if (group.size() < 2) {
+            // Rule 1: nothing (left) to share.
+            for (Cmd c : group) c.toStandard("only command with its bounds and options left: no translation to share");
+            st.prepNs += System.nanoTime() - p0;
+            return false;
         }
 
         List<Relation> selectors = new ArrayList<>();
@@ -537,6 +563,7 @@ public final class AlloyBatch {
                 Cmd c = group.get(i);
                 int[] assumptions = new int[vars.length];
                 for (int j = 0; j < vars.length; j++) assumptions[j] = j == i ? vars[j] : -vars[j];
+                boolean removed = false;
                 try {
                     // Rule 3: what is left of this command's budget, over all trace lengths.
                     long leftNs = budgetNs - c.ns;
@@ -561,6 +588,7 @@ public final class AlloyBatch {
                     if (!sat) continue;   // UNSAT at this length: try the next one
                     c.incremental = true;
                     it.remove();
+                    removed = true;
                     // The decoded instance must satisfy the shared formula and this command's goal.
                     Instance inst = tr.interpret();
                     if (temporal) c.length = len;
@@ -579,14 +607,44 @@ public final class AlloyBatch {
                     for (int j = 0; j < selectors.size(); j++)
                         if (state0.tuples(selectors.get(j)).isEmpty() == (j == i)) c.modelOk = false;
                 } catch (Exception e) {
-                    c.error = "incremental: " + e;
-                    it.remove();
+                    // For example the model check cannot evaluate a fact that declares a variable
+                    // over a set. Never guess: this command runs with standard Alloy, the others
+                    // keep the shared CNF.
+                    if (!removed) it.remove();
+                    c.resetForFallback("checking the answer of the shared CNF failed: " + e);
                 }
             }
         }
         // UNSAT only when UNSAT at every length.
         for (int i : open) group.get(i).incremental = false;
         st.translations += factory.translations();
+        return true;
+    }
+
+    /**
+     * True if the formula declares a variable over a set ({@code lone}, {@code some} or
+     * {@code set} multiplicity), in a quantifier or a comprehension. Kodkod translates such a
+     * declaration only by skolemizing it as an existential: at the top level of the formula,
+     * or under universal quantifiers up to the skolem depth. Under a selector guard
+     * ({@code sel => goal}) neither happens.
+     */
+    static boolean hasHigherOrderDecl(Formula f) {
+        boolean[] found = {false};
+        f.accept(new AbstractVoidVisitor() {
+            private final Set<Node> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+
+            @Override
+            protected boolean visited(Node n) {
+                return found[0] || !seen.add(n);
+            }
+
+            @Override
+            public void visit(Decl d) {
+                if (d.multiplicity() != Multiplicity.ONE) found[0] = true;
+                else super.visit(d);
+            }
+        });
+        return found[0];
     }
 
     /** True if the chosen solver is Alloy's default SAT4J (the only one the shared CNF supports). */

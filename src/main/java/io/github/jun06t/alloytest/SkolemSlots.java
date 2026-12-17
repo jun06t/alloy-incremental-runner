@@ -22,7 +22,8 @@ import kodkod.util.nodes.AnnotatedNode;
  * selector guard, and lets goals share skolem relations ("slots").
  *
  * <p>Why: Kodkod skolemizes existentials only at the top level of the formula
- * it translates; under {@code sel => some x | ...} that does not happen and the
+ * it translates (and, up to the skolem depth, under universal quantifiers there);
+ * under {@code sel => some x | ...} that does not happen and the
  * CNF gets much harder. Skolemizing each goal separately restores this. But if
  * every goal adds its own skolem relations, Kodkod's symmetry breaking (which
  * orders relations by arity, then name, and stops after
