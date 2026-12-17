@@ -1,0 +1,3 @@
+# Known failures for fixtures/runner/library.als (format: <file> <command label> [reason])
+fixtures/runner/library.als LoanExists     expect is wrong on purpose (XFAIL)
+fixtures/runner/library.als NoLoanAtAll    listed although it passes (XPASS)
