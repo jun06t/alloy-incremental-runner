@@ -12,6 +12,8 @@
 
 # Package Files #
 *.jar
+# ... except the Gradle wrapper
+!gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear
@@ -36,5 +38,6 @@ results/raw/
 # Release jars (scripts/build-jar.sh)
 dist/
 
-# Lint tools (scripts/lint.sh)
-.lint/
+
+# Gradle
+.gradle/

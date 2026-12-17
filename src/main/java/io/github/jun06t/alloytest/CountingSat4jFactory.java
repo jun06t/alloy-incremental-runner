@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import kodkod.engine.satlab.SATAbortedException;
 import kodkod.engine.satlab.SATFactory;
 import kodkod.engine.satlab.SATSolver;

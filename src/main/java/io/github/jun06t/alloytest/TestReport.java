@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;

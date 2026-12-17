@@ -107,7 +107,8 @@ it reads Alloy internals that differ between versions.
 
 ## Quick start (from source)
 
-Requirements: Java 17 or later (`java`, `javac`), `curl`, and `shasum` or `sha256sum`.
+Requirements: a JDK 17 or later, `curl`, and `shasum` or `sha256sum`. The build uses
+Gradle through the wrapper (`./gradlew`), which downloads Gradle on first use.
 
 ```bash
 scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SHA-256
@@ -117,8 +118,8 @@ bin/alloy-test run fixtures/ --engine baseline     # standard Alloy, one transla
 bin/alloy-test run fixtures/ --json report.json    # also write a machine-readable report
 ```
 
-`bin/alloy-test` builds `dist/alloy-test-<VERSION>.jar` with `scripts/build-jar.sh` on first
-use and whenever a source file is newer than the jar.
+`bin/alloy-test` builds `dist/alloy-test-<VERSION>.jar` with Gradle (`scripts/build-jar.sh`)
+on first use and whenever a source file is newer than the jar.
 
 ### Output
 
@@ -224,21 +225,22 @@ The individual PoC steps and the tests:
 
 ```bash
 scripts/test.sh     # all differential tests (also run in CI)
-scripts/lint.sh     # static analysis: javac -Xlint -Werror, Error Prone and PMD (also run in CI)
+./gradlew jar       # dist/alloy-test-<VERSION>.jar
+./gradlew -Plint lint   # javac -Werror with Error Prone (JDK 21+) and PMD (also run in CI)
 
-poc/incremental-sat/run.sh SatSmoke                            # Step 1
-poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
-poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
-benchmarks/run.sh                                              # Step 5 (no other Java work running)
+scripts/run-class.sh SatSmoke                            # Step 1
+scripts/run-class.sh KodkodSmoke                         # Step 2
+scripts/run-class.sh AlloyBatch fixtures/static/*.als     # Step 3
+scripts/run-class.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+benchmarks/run.sh                                        # Step 5 (no other Java process running)
 ```
 
 Each run prints a table per command and exits with 1 if any answer differs.
 Add `--corrupt-mapping` to `KodkodSmoke` or `AlloyBatch` to run the negative control,
 which must fail.
 
-`poc/incremental-sat/run.sh` compiles the sources against the Alloy jar and runs the given
-main class through `scripts/java.sh`, which reads these environment variables:
+`scripts/run-class.sh` compiles with Gradle and runs the given main class (package
+`io.github.jun06t.alloytest`) through `scripts/java.sh`, which reads these environment variables:
 
 | Variable | Meaning |
 | --- | --- |
@@ -251,28 +253,30 @@ main class through `scripts/java.sh`, which reads these environment variables:
 ## Layout
 
 ```txt
-scripts/                  setup.sh (jar download + hash check), java.sh (java wrapper)
-poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
-  SatSmoke.java           Step 1
+src/main/java/io/github/jun06t/alloytest/   the CLI and its engine (in the release jar)
   CapturingSolver.java    Kodkod SATSolver on SAT4J with solve(assumptions)
   CapturingFactory.java   SATFactory handed to Kodkod; counts translations
-  KodkodSmoke.java        Step 2
   AlloyFrame.java         Kodkod problem that Alloy builds for a command
   CountingSat4jFactory.java  Alloy's default SAT4J solver, counting translations (baseline)
   AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
-  Bench.java              Step 5: time one engine on one file (JSON line)
   AlloyTest.java          Step 6: the alloy-test CLI (runs the files)
   CliOptions.java         alloy-test options, parsed into a record
   TestReport.java         alloy-test output: progress lines, details, summary, JSON
   KnownFailures.java      --known-failures lists
   SolutionFiles.java      solution files and receipt.json in the format of alloy exec
+experiments/java/io/github/jun06t/alloytest/  PoC experiments (not in the jar)
+  SatSmoke.java           Step 1
+  KodkodSmoke.java        Step 2
+  Bench.java              Step 5: time one engine on one file (JSON line)
+build.gradle.kts          Gradle build: jar, lint (Error Prone, PMD); gradlew is the wrapper
+scripts/                  setup.sh (Alloy jar download + hash check), java.sh (java wrapper),
+                          run-class.sh (run one main class)
 bin/alloy-test            CLI wrapper (builds the jar when sources changed)
 scripts/build-jar.sh      builds dist/alloy-test-<VERSION>.jar and its SHA-256
 VERSION                   release version; the tag vX.Y.Z must match it
 .github/workflows/        test.yml (tests on push and PRs), release.yml (release on tag)
 scripts/test.sh           differential tests, run in CI
-scripts/lint.sh           Error Prone and PMD (downloaded into .lint/, SHA-256 checked), run in CI
 config/pmd-ruleset.xml    PMD rules; each excluded rule says why
 benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py, order_check.py
 fixtures/static/          static Alloy models with expect values

@@ -103,7 +103,8 @@ java -jar alloy-test-X.Y.Z.jar --version      # 見つかった Alloy のバー�
 
 ## ソースから使う
 
-必要なもの：Java 17 以上（`java`、`javac`）、`curl`、`shasum` または `sha256sum`。
+必要なもの：JDK 17 以上、`curl`、`shasum` または `sha256sum`。ビルドには Gradle の wrapper
+（`./gradlew`）を使います。Gradle は初回の実行時にダウンロードされます。
 
 ```bash
 scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし、SHA-256 を照合する
@@ -113,7 +114,7 @@ bin/alloy-test run fixtures/ --engine baseline     # 標準の Alloy で、命�
 bin/alloy-test run fixtures/ --json report.json    # 機械可読なレポートも書き出す
 ```
 
-`bin/alloy-test` は、初回と、ソースが jar より新しいときに、`scripts/build-jar.sh` で
+`bin/alloy-test` は、初回と、ソースが jar より新しいときに、Gradle（`scripts/build-jar.sh`）で
 `dist/alloy-test-<VERSION>.jar` を作ります。
 
 ### 出力
@@ -217,21 +218,22 @@ PoC の各 Step とテストは次のコマンドで実行できます。
 
 ```bash
 scripts/test.sh     # 標準の Alloy と比べるテストをすべて実行する（CI でも実行）
-scripts/lint.sh     # 静的解析：javac -Xlint -Werror、Error Prone、PMD（CI でも実行）
+./gradlew jar       # dist/alloy-test-<VERSION>.jar を作る
+./gradlew -Plint lint   # 静的解析：Error Prone（JDK 21 以上）付きの javac -Werror と PMD（CI でも実行）
 
-poc/incremental-sat/run.sh SatSmoke                            # Step 1
-poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
-poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
-benchmarks/run.sh                                              # Step 5（他の Java の作業がないときに実行する）
+scripts/run-class.sh SatSmoke                            # Step 1
+scripts/run-class.sh KodkodSmoke                         # Step 2
+scripts/run-class.sh AlloyBatch fixtures/static/*.als     # Step 3
+scripts/run-class.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+benchmarks/run.sh                                        # Step 5（他の Java のプロセスがないときに実行する）
 ```
 
 実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
 `KodkodSmoke` と `AlloyBatch` に `--corrupt-mapping` を付けると、必ず失敗するはずの
 確認用の実行になります。
 
-`poc/incremental-sat/run.sh` は、ソースを Alloy の jar に対してコンパイルし、指定した
-main クラスを `scripts/java.sh` 経由で実行します。`scripts/java.sh` は次の環境変数を読みます。
+`scripts/run-class.sh` は、Gradle でコンパイルし、指定した main クラス（パッケージ
+`io.github.jun06t.alloytest`）を `scripts/java.sh` 経由で実行します。`scripts/java.sh` は次の環境変数を読みます。
 
 | 変数 | 意味 |
 | --- | --- |
@@ -244,28 +246,30 @@ main クラスを `scripts/java.sh` 経由で実行します。`scripts/java.sh`
 ## 構成
 
 ```txt
-scripts/                  setup.sh（jar の取得とハッシュ照合）、java.sh（java の実行用）
-poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツールは未導入）
-  SatSmoke.java           Step 1
+src/main/java/io/github/jun06t/alloytest/   CLI とエンジン（リリースの jar に入る）
   CapturingSolver.java    SAT4J 上の Kodkod SATSolver。solve(assumptions) を追加
   CapturingFactory.java   Kodkod に渡す SATFactory。変換回数を数える
-  KodkodSmoke.java        Step 2
   AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
   CountingSat4jFactory.java  Alloy 既定の SAT4J Solver。変換回数を数える（比較用）
   AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
-  Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
   AlloyTest.java          Step 6：alloy-test CLI（ファイルを実行する）
   CliOptions.java         alloy-test のオプションを record に読み込む
   TestReport.java         alloy-test の出力（進捗の行、詳細、集計、JSON）
   KnownFailures.java      --known-failures の一覧を読む
   SolutionFiles.java      alloy exec と同じ形式の解ファイルと receipt.json を書く
+experiments/java/io/github/jun06t/alloytest/  PoC の検証用（jar には入らない）
+  SatSmoke.java           Step 1
+  KodkodSmoke.java        Step 2
+  Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
+build.gradle.kts          Gradle のビルド：jar、lint（Error Prone、PMD）。gradlew は wrapper
+scripts/                  setup.sh（Alloy の jar の取得とハッシュ照合）、java.sh（java の実行用）、
+                          run-class.sh（main クラスを1つ実行する）
 bin/alloy-test            CLI の実行用スクリプト（ソースが変わったときに jar を作り直す）
 scripts/build-jar.sh      dist/alloy-test-<VERSION>.jar と SHA-256 を作る
 VERSION                   リリースのバージョン。タグ vX.Y.Z と一致させる
 .github/workflows/        test.yml（push と PR でテスト）、release.yml（タグでリリース）
 scripts/test.sh           標準の Alloy と比べるテスト。CI で実行する
-scripts/lint.sh           Error Prone と PMD（.lint/ にダウンロードし SHA-256 を照合）。CI で実行する
 config/pmd-ruleset.xml    PMD のルール。除外したルールには理由を書いている
 benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py、order_check.py
 fixtures/static/          expect 付きの静的な Alloy モデル

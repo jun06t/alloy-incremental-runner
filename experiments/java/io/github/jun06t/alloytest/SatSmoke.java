@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import org.sat4j.core.VecInt;
 import org.sat4j.minisat.SolverFactory;
 import org.sat4j.specs.ISolver;

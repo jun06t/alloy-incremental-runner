@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # alloy-test: run the run/check commands of .als files and compare them with expect.
-# Usage: bin/alloy-test run [--engine incremental|baseline] [--batch-size N] [--json FILE] PATH...
-# Builds dist/alloy-test-<VERSION>.jar on first use, or when a source is newer than it.
+# Usage: bin/alloy-test run [options] PATH...   (see bin/alloy-test run --help)
+# Builds dist/alloy-test-<VERSION>.jar with Gradle on first use, or when a source is newer than it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ALLOY_JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
 [[ -f "$ALLOY_JAR" ]] || { echo "missing $ALLOY_JAR; run scripts/setup.sh" >&2; exit 2; }
 JAR="$ROOT/dist/alloy-test-$(tr -d '[:space:]' < "$ROOT/VERSION").jar"
-if [[ ! -f "$JAR" ]] || [[ -n "$(find "$ROOT/poc/incremental-sat/src" "$ROOT/VERSION" -newer "$JAR" -print -quit)" ]]; then
+if [[ ! -f "$JAR" ]] || [[ -n "$(find "$ROOT/src/main" "$ROOT/VERSION" "$ROOT/build.gradle.kts" -newer "$JAR" -print -quit)" ]]; then
   "$ROOT/scripts/build-jar.sh" >&2
 fi
-exec "$ROOT/scripts/java.sh" -cp "$ALLOY_JAR:$JAR" AlloyTest "$@"
+exec "$ROOT/scripts/java.sh" -cp "$ALLOY_JAR:$JAR" io.github.jun06t.alloytest.AlloyTest "$@"

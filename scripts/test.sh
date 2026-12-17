@@ -6,7 +6,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-RUN=poc/incremental-sat/run.sh
+RUN=scripts/run-class.sh
+# Compile once with Gradle; scripts/run-class.sh then runs the classes without building.
+./gradlew -q classes experimentsClasses
+export ALLOY_TEST_NO_BUILD=1
 CLI=bin/alloy-test
 OUT=${OUT:-results/raw/test}
 rm -rf "$OUT"; mkdir -p "$OUT"
