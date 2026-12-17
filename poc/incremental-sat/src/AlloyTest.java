@@ -40,7 +40,24 @@ public final class AlloyTest {
                String actual, String result, String engine, int traceLength, double ms,
                String reason, String error) {}
 
+    /** Alloy version whose internals AlloyFrame reads; other versions are refused. */
+    static final String ALLOY_VERSION = "6.2.0";
+
     public static void main(String[] args) throws Exception {
+        // Kodkod logs through slf4j-simple at INFO; keep stderr quiet unless asked otherwise.
+        if (System.getProperty("org.slf4j.simpleLogger.defaultLogLevel") == null)
+            System.setProperty("org.slf4j.simpleLogger.defaultLogLevel", "warn");
+        if (args.length == 1 && (args[0].equals("--version") || args[0].equals("version"))) {
+            System.out.println("alloy-test " + property("version") + " (commit " + property("commit") + ")");
+            System.out.println("Alloy " + alloyVersion() + " (required: " + ALLOY_VERSION + ")");
+            System.exit(0);
+        }
+        String found = alloyVersion();
+        if (!ALLOY_VERSION.equals(found)) {
+            System.err.println("alloy-test: needs Alloy " + ALLOY_VERSION + " on the classpath, found " + found
+                    + ". It reads Alloy internals that differ between versions.");
+            System.exit(2);
+        }
         String engine = "incremental", json = null;
         boolean checkModels = true;
         AlloyBatch.verbose = false;
@@ -151,7 +168,8 @@ public final class AlloyTest {
 
     static void writeJson(String path, String engine, List<String> files, List<Row> rows, AlloyBatch.Stats st, double totalMs) throws IOException {
         StringBuilder sb = new StringBuilder();
-        sb.append("{\n  \"tool\": \"alloy-test\",\n  \"alloyVersion\": \"6.2.0\",\n");
+        sb.append("{\n  \"tool\": \"alloy-test\",\n  \"version\": ").append(q(property("version")))
+          .append(",\n  \"alloyVersion\": ").append(q(alloyVersion())).append(",\n");
         sb.append("  \"engine\": ").append(q(engine)).append(",\n");
         sb.append("  \"batchSize\": ").append(AlloyBatch.batchSize).append(",\n");
         sb.append("  \"files\": [");
@@ -189,6 +207,27 @@ public final class AlloyTest {
         Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
     }
 
+    /** Short version of the Alloy jar on the classpath, or a description of why it is missing. */
+    static String alloyVersion() {
+        try {
+            return edu.mit.csail.sdg.alloy4.Version.getShortversion();
+        } catch (LinkageError e) {
+            return "none (" + e.getClass().getSimpleName() + ")";
+        }
+    }
+
+    /** A value from alloy-test.properties in the release jar, or "dev" when run from sources. */
+    static String property(String key) {
+        try (var in = AlloyTest.class.getResourceAsStream("/alloy-test.properties")) {
+            if (in == null) return "dev";
+            var p = new java.util.Properties();
+            p.load(in);
+            return p.getProperty(key, "unknown");
+        } catch (IOException e) {
+            return "unknown";
+        }
+    }
+
     static long count(List<Row> rows, String result) { return rows.stream().filter(r -> r.result().equals(result)).count(); }
 
     static String q(String s) {
@@ -223,6 +262,7 @@ public final class AlloyTest {
         if (problem != null) System.err.println("alloy-test: " + problem);
         System.err.println("""
                 usage: alloy-test run [options] PATH...
+                       alloy-test --version
                   PATH                  .als file or directory (searched recursively)
                   --engine E            incremental (default) or baseline (standard Alloy)
                   --batch-size N        max commands per shared CNF (0 = whole group, default)
