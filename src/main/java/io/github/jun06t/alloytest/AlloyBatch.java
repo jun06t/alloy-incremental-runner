@@ -563,6 +563,7 @@ public final class AlloyBatch {
                 Cmd c = group.get(i);
                 int[] assumptions = new int[vars.length];
                 for (int j = 0; j < vars.length; j++) assumptions[j] = j == i ? vars[j] : -vars[j];
+                boolean removed = false;
                 try {
                     // Rule 3: what is left of this command's budget, over all trace lengths.
                     long leftNs = budgetNs - c.ns;
@@ -587,6 +588,7 @@ public final class AlloyBatch {
                     if (!sat) continue;   // UNSAT at this length: try the next one
                     c.incremental = true;
                     it.remove();
+                    removed = true;
                     // The decoded instance must satisfy the shared formula and this command's goal.
                     Instance inst = tr.interpret();
                     if (temporal) c.length = len;
@@ -605,8 +607,11 @@ public final class AlloyBatch {
                     for (int j = 0; j < selectors.size(); j++)
                         if (state0.tuples(selectors.get(j)).isEmpty() == (j == i)) c.modelOk = false;
                 } catch (Exception e) {
-                    c.error = "incremental: " + e;
-                    it.remove();
+                    // For example the model check cannot evaluate a fact that declares a variable
+                    // over a set. Never guess: this command runs with standard Alloy, the others
+                    // keep the shared CNF.
+                    if (!removed) it.remove();
+                    c.resetForFallback("checking the answer of the shared CNF failed: " + e);
                 }
             }
         }
@@ -619,7 +624,9 @@ public final class AlloyBatch {
     /**
      * True if the formula declares a variable over a set ({@code lone}, {@code some} or
      * {@code set} multiplicity), in a quantifier or a comprehension. Kodkod translates such a
-     * declaration only by skolemizing an existential at the top level of the formula.
+     * declaration only by skolemizing it as an existential: at the top level of the formula,
+     * or under universal quantifiers up to the skolem depth. Under a selector guard
+     * ({@code sel => goal}) neither happens.
      */
     static boolean hasHigherOrderDecl(Formula f) {
         boolean[] found = {false};
