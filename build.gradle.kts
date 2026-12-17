@@ -7,6 +7,7 @@ import net.ltgt.gradle.errorprone.errorprone
 // bundled into the jar.
 //
 //   ./gradlew jar              dist/alloy-test-<VERSION>.jar
+//   ./gradlew test             differential tests against standard Alloy, and CLI tests (JUnit)
 //   ./gradlew -Plint lint      javac -Werror with Error Prone (JDK 21+), and PMD
 plugins {
     java
@@ -30,6 +31,10 @@ dependencies {
     // Only with -Plint: Error Prone's classes need JDK 21+, and javac loads them from the
     // processor path even when the plugin is disabled.
     if (lint) errorprone("com.google.errorprone:error_prone_core:2.54.0")
+
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 sourceSets {
@@ -51,6 +56,32 @@ tasks.withType<JavaCompile>().configureEach {
     if (lint) options.compilerArgs.addAll(listOf("-Werror", "-XDaddTypeAnnotationsToSymbol=true"))
 }
 
+// Differential tests against standard Alloy and CLI tests. They read fixtures/ and
+// benchmarks/ relative to the project directory, which is the working directory.
+tasks.test {
+    useJUnitPlatform()
+    maxHeapSize = "2g"
+    systemProperty("org.slf4j.simpleLogger.defaultLogLevel", "warn")
+    inputs.dir("fixtures")
+    inputs.dir("benchmarks/models")
+    inputs.dir("benchmarks/sanity")
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) {}
+        override fun beforeTest(testDescriptor: TestDescriptor) {}
+        override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent == null) {
+                println("tests: ${result.testCount} run, ${result.successfulTestCount} passed, " +
+                    "${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
+            }
+        }
+    })
+}
+
 pmd {
     toolVersion = "7.30.0"
     ruleSets = listOf()
@@ -61,7 +92,7 @@ pmd {
 tasks.register("lint") {
     group = "verification"
     description = "Compiles with Error Prone and -Werror (run with -Plint) and runs PMD."
-    dependsOn("compileJava", "compileExperimentsJava", "pmdMain", "pmdExperiments")
+    dependsOn("compileJava", "compileExperimentsJava", "compileTestJava", "pmdMain", "pmdExperiments", "pmdTest")
 }
 
 // alloy-test.properties: read by `alloy-test --version`.
@@ -70,7 +101,7 @@ val commit = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.map { it.trim().ifEmpty { "unknown" } }
 
-val versionProperties by tasks.registering(WriteProperties::class) {
+val versionProperties = tasks.register<WriteProperties>("versionProperties") {
     destinationFile = layout.buildDirectory.file("generated/version/alloy-test.properties")
     property("version", project.version)
     property("commit", commit)

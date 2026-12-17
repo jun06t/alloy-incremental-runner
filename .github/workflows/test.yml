@@ -45,7 +45,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: results/raw/test/
+          path: |
+            results/raw/test/
+            build/reports/tests/
 
   lint:
     runs-on: ubuntu-latest
