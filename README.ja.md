@@ -34,16 +34,27 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
    完全に一致する命令を1つのグループにまとめます。
 2. 各命令の goal を取り出します。`run` では述語の本体、`check` では assertion の否定です。
    goal は、SAT 変数を1つだけ持つ selector relation でガードします。
+   ガードする前に、静的な goal は命令ごとに skolem 化され、skolem 関係は命令間で共有されます。
+   これをしないと、Kodkod はガードの内側の存在量化を skolem 化しないため、求解が最大350倍
+   遅くなりました（[docs/results.md](docs/results.md) の Step 5）。
 3. ガードした問題を1回だけ変換し、各 selector の変数番号を Kodkod の `Translation`
    から取得します。変数番号を推測することはありません。
 4. 同じ CNF に対し、その命令の selector だけを真にする assumptions を渡して求解します
    （SAT4J のインクリメンタル求解）。
-5. 各判定を標準の Alloy と比較します。SAT の場合は、取り出した解が facts と
-   その命令の goal を満たすかも確認します。
+5. SAT の場合は、取り出した解が facts とその命令の goal を満たすかを確認します。
+   `bin/alloy-test` は、得られた判定を `expect` と比べます。標準の Alloy は
+   実行し直しません。標準の Alloy との比較は、比較用のテスト（`AlloyBatch`、
+   `scripts/test.sh`）で、全命令について行います。
 
 時間モデルは、Pardinus と同じく trace の長さごとに1回ずつ変換され、その長さの CNF で
-未判定の命令をすべて求解します。未対応の命令（親を持つ greedy な命令など）は、標準の Alloy で実行されます。結果には `fallback` と表示され、
-実行が省略されることはありません。
+未判定の命令をすべて求解します。
+
+次の命令は標準の Alloy で実行され、結果に `fallback` と表示されます。
+
+- 未対応の命令（親を持つ greedy な命令など）
+- 共有した CNF の作成や求解に失敗した命令（メモリ不足を含む）
+
+実行が省略される命令はなく、エラーが UNSAT として扱われることもありません。
 
 ## 進捗
 
