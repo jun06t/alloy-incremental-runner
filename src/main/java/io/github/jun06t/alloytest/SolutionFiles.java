@@ -25,9 +25,10 @@ import org.alloytools.alloy.dto.SolutionDTO;
 /**
  * Writes solution files exactly as {@code alloy exec --output DIR --type T} does.
  *
- * <p>The shared CNF only has Kodkod-level instances, so the command is solved again
- * with standard Alloy ({@code execute_commandFromBook}, as {@code alloy exec} does),
- * and each solution is written by Alloy's own {@code CLI.generate} (private, read by
+ * <p>A command answered by standard Alloy ({@code execute_commandFromBook}, as
+ * {@code alloy exec} solves it) gives its solution here. The shared CNF only has
+ * Kodkod-level instances, so a command answered there is solved again with standard
+ * Alloy. Each solution is written by Alloy's own {@code CLI.generate} (private, read by
  * reflection). File names are {@code <label>-solution-<n>.<ext>}; types are none, text,
  * table, json and xml, as in {@code alloy exec}.
  */
@@ -59,7 +60,15 @@ final class SolutionFiles {
      */
     Written write(CompModule world, Command command, A4Options opt, File outdir, int repeat) throws Exception {
         A4Solution s = TranslateAlloyToKodkod.execute_commandFromBook(A4Reporter.NOP, world.getAllReachableSigs(), command, opt);
-        if (!s.satisfiable()) return null;
+        return s.satisfiable() ? write(world, command, s, outdir, repeat) : null;
+    }
+
+    /**
+     * Writes up to {@code repeat} solutions, starting with {@code first}: a SAT solution of
+     * {@code command} from {@code execute_commandFromBook}, not yet advanced with next().
+     */
+    Written write(CompModule world, Command command, A4Solution first, File outdir, int repeat) throws Exception {
+        A4Solution s = first;
         outdir.mkdirs();
         List<String> paths = new ArrayList<>();
         List<SolutionDTO> dtos = new ArrayList<>();
