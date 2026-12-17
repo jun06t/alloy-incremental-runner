@@ -11,6 +11,7 @@ import kodkod.ast.Relation;
 import kodkod.ast.visitor.AbstractReplacer;
 import kodkod.engine.config.Options;
 import kodkod.engine.fol2sat.Skolemizer;
+import kodkod.engine.fol2sat.UnboundLeafException;
 import kodkod.instance.Bounds;
 import kodkod.util.nodes.AnnotatedNode;
 
@@ -48,7 +49,14 @@ final class SkolemSlots {
     Formula skolemize(Formula goal) {
         Bounds scratch = shared.clone();
         Set<Relation> before = new HashSet<>(scratch.relations());
-        Formula sk = Skolemizer.skolemize(AnnotatedNode.annotate(goal), scratch, options).node();
+        Formula sk;
+        try {
+            sk = Skolemizer.skolemize(AnnotatedNode.annotate(goal), scratch, options).node();
+        } catch (UnboundLeafException e) {
+            // A relation without concrete bounds (e.g. an unresolved symbolic bound): keep
+            // the goal as it is. The answer is the same; only the speed-up is lost.
+            return goal;
+        }
 
         Map<String, Integer> used = new HashMap<>();
         Map<Relation, Relation> replace = new HashMap<>();
