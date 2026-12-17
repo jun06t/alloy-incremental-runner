@@ -80,7 +80,21 @@ Results so far:
 
 Commands, method and findings for each step are in [docs/results.md](docs/results.md).
 
-## Quick start
+## Using a release jar
+
+Each GitHub Release has `alloy-test-X.Y.Z.jar` and its SHA-256. The Alloy jar is not
+included: download [Alloy 6.2.0](https://github.com/AlloyTools/org.alloytools.alloy/releases/tag/v6.2.0)
+(`org.alloytools.alloy.dist.jar`) and put it in the same folder. Java 17 or later is required.
+
+```bash
+java -jar alloy-test-X.Y.Z.jar run path/to/models/
+java -jar alloy-test-X.Y.Z.jar --version      # also shows the Alloy version found
+```
+
+`alloy-test` refuses to run with any Alloy version other than 6.2.0 (exit code 2), because
+it reads Alloy internals that differ between versions.
+
+## Quick start (from source)
 
 Requirements: Java 17 or later (`java`, `javac`), `curl`, and `shasum` or `sha256sum`.
 
@@ -91,6 +105,9 @@ bin/alloy-test run fixtures/                       # shared CNF (default engine)
 bin/alloy-test run fixtures/ --engine baseline     # standard Alloy, one translation per command
 bin/alloy-test run fixtures/ --json report.json    # also write a machine-readable report
 ```
+
+`bin/alloy-test` builds `dist/alloy-test-<VERSION>.jar` with `scripts/build-jar.sh` on first
+use and whenever a source file is newer than the jar.
 
 Each command gets one row: `PASS`, `FAIL`, `ERROR` (no answer; never counted as UNSAT) or
 `NOEXPECT`, and the engine used (`incremental`, `fallback` or `baseline`). The exit code is
@@ -139,7 +156,10 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
   Bench.java              Step 5: time one engine on one file (JSON line)
   AlloyTest.java          Step 6: the alloy-test CLI
-bin/alloy-test            CLI wrapper (compiles on first use)
+bin/alloy-test            CLI wrapper (builds the jar when sources changed)
+scripts/build-jar.sh      builds dist/alloy-test-<VERSION>.jar and its SHA-256
+VERSION                   release version; the tag vX.Y.Z must match it
+.github/workflows/        test.yml (tests on push and PRs), release.yml (release on tag)
 scripts/test.sh           differential tests, run in CI
 benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py, order_check.py
 fixtures/static/          static Alloy models with expect values
@@ -147,6 +167,13 @@ fixtures/temporal/        temporal (Alloy 6) models with expect values
 fixtures/errors/          a file with a syntax error (CLI test)
 docs/results.md           per-step results and findings
 ```
+
+## Releasing
+
+1. Set the version in `VERSION` and merge it into `main`.
+2. Push a matching tag: `git tag v0.1.0 && git push origin v0.1.0`.
+3. `release.yml` checks that the tag matches `VERSION`. It then runs `scripts/test.sh`,
+   builds the jar and publishes a GitHub Release with the jar and its SHA-256.
 
 ## Limitations
 
