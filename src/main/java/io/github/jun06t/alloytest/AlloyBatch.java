@@ -44,6 +44,24 @@ import kodkod.util.ints.IntSet;
  * Commands that are not supported yet are run with standard Alloy instead
  * (engine "fallback"); they are never skipped and never counted as UNSAT.
  *
+ * <p>Sharing a CNF saves translations but can make a solve slower: the goal is
+ * reached through a selector literal, and some UNSAT checks then take far longer
+ * than with standard Alloy. Three rules send such commands to standard Alloy
+ * (engine "standard"); they change only which engine answers, never the answer:
+ * <ol>
+ *   <li>a group of one command: there is no translation to share;</li>
+ *   <li>a group where standard Alloy answers one command in less than
+ *       {@link Settings#minSharedMs} ms: there is almost nothing to save. The first
+ *       command of each group is run with standard Alloy to measure this (its
+ *       answer is used), and the rest of the group shares a CNF;</li>
+ *   <li>a command whose solves on the shared CNF take, in total, longer than
+ *       standard Alloy took for that first command (when {@link Settings#solveLimit}):
+ *       it is answered again by standard Alloy, so it loses at most about the time
+ *       standard Alloy needs for one command.</li>
+ * </ol>
+ * The measurement runs only when rule 2 or 3 is on; with both off every group of
+ * two or more commands shares one CNF.
+ *
  * <p>{@link #compare} runs both engines on a file, for the tests and for
  * {@code CompareEngines} (experiments/).
  */
@@ -55,6 +73,8 @@ public final class AlloyBatch {
         INCREMENTAL,
         /** Standard Alloy, because the shared CNF does not support the command or failed. */
         FALLBACK,
+        /** Standard Alloy, because sharing would not save time (see the class comment). */
+        STANDARD,
         /** Standard Alloy, chosen by the user. */
         BASELINE;
 
@@ -73,35 +93,65 @@ public final class AlloyBatch {
      * @param debugGroups    print how commands were grouped (env DEBUG_GROUPS)
      * @param debugSolve     print the solve time of each command (env DEBUG_SOLVE)
      * @param failShared     test hook: every shared CNF fails, to exercise the fallback (env ALLOY_TEST_FAIL_SHARED=1)
+     * @param minSharedMs    rule 2: share a CNF only if standard Alloy needs at least this many ms for the
+     *                       first command of the group; 0 = always
+     * @param solveLimit     rule 3: re-solve with standard Alloy a command whose solves on the shared CNF take
+     *                       longer than standard Alloy took for the first command of the group
+     * @param expireFromLength test hook: solves on a shared CNF at this trace length or longer (0 for static
+     *                       models) are over the limit, to exercise rule 3; -1 = off
      */
     record Settings(boolean verbose, boolean checkModels, int batchSize, boolean corruptMapping,
-                    boolean preSkolemize, boolean debugGroups, boolean debugSolve, boolean failShared) {
+                    boolean preSkolemize, boolean debugGroups, boolean debugSolve, boolean failShared,
+                    int minSharedMs, boolean solveLimit, int expireFromLength) {
+
+        /** Default of {@link #minSharedMs}: standard Alloy needs a few ms per command of a small model, seconds for large ones. */
+        static final int MIN_SHARED_MS = 100;
 
         /** Defaults, with the debug switches and test hooks read from the environment. */
         static Settings fromEnv() {
             return new Settings(true, true, 0, false, !"0".equals(System.getenv("PRE_SKOLEMIZE")),
                     System.getenv("DEBUG_GROUPS") != null, System.getenv("DEBUG_SOLVE") != null,
-                    "1".equals(System.getenv("ALLOY_TEST_FAIL_SHARED")));
+                    "1".equals(System.getenv("ALLOY_TEST_FAIL_SHARED")), MIN_SHARED_MS, true, -1);
         }
 
         Settings withVerbose(boolean v) {
-            return new Settings(v, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve, failShared);
+            return new Settings(v, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, solveLimit, expireFromLength);
         }
 
         Settings withCheckModels(boolean v) {
-            return new Settings(verbose, v, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve, failShared);
+            return new Settings(verbose, v, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, solveLimit, expireFromLength);
         }
 
         Settings withBatchSize(int v) {
-            return new Settings(verbose, checkModels, v, corruptMapping, preSkolemize, debugGroups, debugSolve, failShared);
+            return new Settings(verbose, checkModels, v, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, solveLimit, expireFromLength);
         }
 
         Settings withCorruptMapping(boolean v) {
-            return new Settings(verbose, checkModels, batchSize, v, preSkolemize, debugGroups, debugSolve, failShared);
+            return new Settings(verbose, checkModels, batchSize, v, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, solveLimit, expireFromLength);
         }
 
         Settings withFailShared(boolean v) {
-            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve, v);
+            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    v, minSharedMs, solveLimit, expireFromLength);
+        }
+
+        Settings withMinSharedMs(int v) {
+            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, v, solveLimit, expireFromLength);
+        }
+
+        Settings withSolveLimit(boolean v) {
+            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, v, expireFromLength);
+        }
+
+        Settings withExpireFromLength(int v) {
+            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve,
+                    failShared, minSharedMs, solveLimit, v);
         }
     }
 
@@ -111,18 +161,20 @@ public final class AlloyBatch {
         final int index;
         final Command command;
         Expr goal;              // command goal without the module facts
-        String unsupported;     // reason for fallback, null if supported
+        String unsupported;     // reason for running with standard Alloy, null if on the shared CNF
+        boolean chosenStandard; // standard Alloy by rules 1-3 (engine STANDARD), not because of a failure
         String groupKey;
         Boolean baseline;       // standard Alloy answer
         Boolean incremental;    // answer from the shared CNF (or fallback)
         Engine engine = Engine.INCREMENTAL;
+        boolean answered;       // already answered by standard Alloy (the measured first command of a group)
         boolean modelOk = true;
         String error;
         int baselineLength = -1;    // trace length of the standard SAT instance (temporal only)
         int length = -1;            // trace length at which the shared CNF found SAT (temporal only)
         boolean temporal;           // Kodkod options of the command are temporal
         long baselineNs;            // standard Alloy: execute_command time
-        long ns;                    // incremental: time in this command's solves; fallback: execute_command time
+        long ns;                    // incremental: time in this command's solves; standard/fallback: plus execute_command time
 
         Cmd(String file, int index, Command command) {
             this.file = file;
@@ -137,9 +189,18 @@ public final class AlloyBatch {
             unsupported = reason;
             incremental = null;
             length = -1;
+            chosenStandard = false;
             modelOk = true;
             error = null;
-            ns = 0;
+        }
+
+        /** Rules 1-3: run with standard Alloy; time already spent on the shared CNF stays in {@link #ns}. */
+        void toStandard(String reason) {
+            unsupported = reason;
+            chosenStandard = true;
+            incremental = null;
+            length = -1;
+            modelOk = true;
         }
 
         boolean pass() {
@@ -154,7 +215,8 @@ public final class AlloyBatch {
     static final class Stats {
         int translations;      // CNF translations (one per trace length for temporal problems)
         int groups;            // incremental only: shared CNF groups
-        int fallback;          // incremental only: commands run with standard Alloy
+        int fallback;          // incremental only: commands run with standard Alloy because of a failure or no support
+        int standard;          // incremental only: commands run with standard Alloy by rules 1-3
         long prepNs;           // incremental only: frames, goals, grouping
         long translateNs;      // incremental only: Translator.translate
         long solveNs;          // time inside SAT solve calls
@@ -276,13 +338,46 @@ public final class AlloyBatch {
             }
         }
 
+        // Standard Alloy, for the measured first commands, rules 1-3 and the fallback.
+        CountingSat4jFactory counter = new CountingSat4jFactory();
+        A4Options stdOpt = opt.dup();
+        if (isSat4j(opt)) stdOpt.solver = counter;
+        boolean temporalModule = isTemporal(module);
+        boolean measure = settings.minSharedMs() > 0 || settings.solveLimit();
+
         int g = 0;
         for (List<Cmd> group : groups.values()) {
             int size = settings.batchSize() > 0 ? settings.batchSize() : group.size();
             for (int from = 0; from < group.size(); from += size) {
                 List<Cmd> chunk = group.subList(from, Math.min(group.size(), from + size));
+                long budgetNs = 0;   // rule 3: what standard Alloy needs for one command; 0 = no limit
+                if (chunk.size() > 1 && measure) {
+                    // Rules 2 and 3 need the cost of one command in standard Alloy: answer the
+                    // first command with it and measure.
+                    Cmd probe = chunk.get(0);
+                    probe.toStandard("first command of its group: measures what standard Alloy needs for one command");
+                    runStandardOne(probe, sigs, stdOpt, temporalModule, st);
+                    budgetNs = Math.max(1, probe.ns);
+                    chunk = chunk.subList(1, chunk.size());
+                    if (budgetNs < settings.minSharedMs() * 1_000_000L) {
+                        // Rule 2: one command is cheap, so sharing saves almost nothing.
+                        String why = String.format(Locale.ROOT,
+                                "standard Alloy needs %.0f ms for one command of this group (< %d ms): sharing saves almost nothing",
+                                budgetNs / 1e6, settings.minSharedMs());
+                        for (Cmd c : chunk) c.toStandard(why);
+                        g++;
+                        continue;
+                    }
+                    if (!settings.solveLimit()) budgetNs = 0;
+                }
+                if (chunk.size() == 1) {
+                    // Rule 1: nothing to share.
+                    chunk.get(0).toStandard("only command with its bounds and options left: no translation to share");
+                    g++;
+                    continue;
+                }
                 try {
-                    runGroup("group " + g, chunk, sigs, facts, opt, quiet, st, settings);
+                    runGroup("group " + g, chunk, sigs, facts, opt, quiet, st, settings, budgetNs);
                     st.groups++;
                 } catch (Exception | OutOfMemoryError e) {
                     // Never guess an answer: the whole chunk is run with standard Alloy instead.
@@ -292,40 +387,40 @@ public final class AlloyBatch {
             }
         }
 
-        // Fallback: run unsupported commands with standard Alloy (never skipped).
-        List<Cmd> rest = new ArrayList<>();
-        for (Cmd c : cmds) if (c.unsupported != null) rest.add(c);
-        if (!rest.isEmpty()) {
-            CountingSat4jFactory counter = new CountingSat4jFactory();
-            boolean temporalModule = isTemporal(module);
-            A4Options fbOpt = opt.dup();
-            if (isSat4j(opt)) fbOpt.solver = counter;
-            for (Cmd c : rest) {
-                c.engine = Engine.FALLBACK;
-                st.fallback++;
-                long c0 = System.nanoTime();
-                try {
-                    A4Solution s = TranslateAlloyToKodkod.execute_command(quiet, sigs, c.command, fbOpt);
-                    c.incremental = s.satisfiable();
-                    if (c.incremental) c.length = s.getTraceLength();
-                    // A4Solution.isTemporal() fails on UNSAT results (and is true for static
-                    // models), so temporality comes from the module's declarations.
-                    c.temporal = temporalModule || c.command.formula.hasTemporal();
-                } catch (Exception e) {
-                    c.error = "fallback: " + e;
-                }
-                c.ns = System.nanoTime() - c0;
-            }
-            st.translations += counter.translations();
-            st.solveNs += counter.solveNs();
-            st.cnf(counter.maxVars(), counter.maxClauses());
-        }
+        // Every command without a shared-CNF answer runs with standard Alloy (never skipped).
+        for (Cmd c : cmds) if (c.unsupported != null && !c.answered) runStandardOne(c, sigs, stdOpt, temporalModule, st);
+        st.translations += counter.translations();
+        st.solveNs += counter.solveNs();
+        st.cnf(counter.maxVars(), counter.maxClauses());
         st.totalNs += System.nanoTime() - t0;
     }
 
-    /** Runs one group: one CNF translation (one per trace length if temporal). Returns the number of translations. */
+    /** Answers one command with standard Alloy, as engine STANDARD (rules 1-3) or FALLBACK. */
+    static void runStandardOne(Cmd c, Iterable<Sig> sigs, A4Options stdOpt, boolean temporalModule, Stats st) {
+        c.engine = c.chosenStandard ? Engine.STANDARD : Engine.FALLBACK;
+        if (c.chosenStandard) st.standard++;
+        else st.fallback++;
+        c.answered = true;
+        long c0 = System.nanoTime();
+        try {
+            A4Solution s = TranslateAlloyToKodkod.execute_command(A4Reporter.NOP, sigs, c.command, stdOpt);
+            c.incremental = s.satisfiable();
+            if (c.incremental) c.length = s.getTraceLength();
+            // A4Solution.isTemporal() fails on UNSAT results (and is true for static
+            // models), so temporality comes from the module's declarations.
+            c.temporal = temporalModule || c.command.formula.hasTemporal();
+        } catch (Exception e) {
+            c.error = (c.chosenStandard ? "standard: " : "fallback: ") + e;
+        }
+        c.ns += System.nanoTime() - c0;
+    }
+
+    /**
+     * Runs one group: one CNF translation (one per trace length if temporal). A command whose
+     * solves take more than {@code budgetNs} in total (rule 3; 0 = no limit) is handed to standard Alloy.
+     */
     static void runGroup(String name, List<Cmd> group, Iterable<Sig> sigs, Expr facts, A4Options opt, A4Reporter rep,
-                         Stats st, Settings settings) throws ReflectiveOperationException {
+                         Stats st, Settings settings, long budgetNs) throws ReflectiveOperationException {
         if (settings.failShared()) throw new IllegalStateException("ALLOY_TEST_FAIL_SHARED is set");
         long p0 = System.nanoTime();
         Cmd first = group.get(0);
@@ -435,13 +530,26 @@ public final class AlloyBatch {
                 int[] assumptions = new int[vars.length];
                 for (int j = 0; j < vars.length; j++) assumptions[j] = j == i ? vars[j] : -vars[j];
                 try {
+                    // Rule 3: what is left of this command's budget, over all trace lengths.
+                    long leftNs = budgetNs - c.ns;
+                    boolean expired = settings.expireFromLength() >= 0 && len >= settings.expireFromLength();
                     long s0 = System.nanoTime();
-                    boolean sat = cnf.solve(assumptions);
+                    boolean over = expired || (budgetNs > 0 && leftNs <= 0);
+                    Boolean result = over ? null
+                            : cnf.solve(budgetNs > 0 ? Math.max(1, leftNs / 1_000_000L) : 0, assumptions);
                     st.solveNs += System.nanoTime() - s0;
                     c.ns += System.nanoTime() - s0;
                     if (settings.debugSolve())
                         System.out.printf("      solve #%d %s len=%d %s %.1fms%n", c.index, c.command.label, len,
-                                sat ? "SAT" : "UNSAT", (System.nanoTime() - s0) / 1e6);
+                                result == null ? "OVER LIMIT" : result ? "SAT" : "UNSAT", (System.nanoTime() - s0) / 1e6);
+                    if (result == null) {
+                        c.toStandard(String.format(Locale.ROOT,
+                                "solves on the shared CNF took longer than standard Alloy needs for one command (%.0f ms)",
+                                budgetNs / 1e6));
+                        it.remove();
+                        continue;
+                    }
+                    boolean sat = result;
                     if (!sat) continue;   // UNSAT at this length: try the next one
                     c.incremental = true;
                     it.remove();

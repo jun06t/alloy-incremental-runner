@@ -90,12 +90,14 @@ final class TestReport {
         out.println();
         out.println(sb);
         long fallback = rows.stream().filter(r -> r.engine() == AlloyBatch.Engine.FALLBACK).count();
+        long standard = rows.stream().filter(r -> r.engine() == AlloyBatch.Engine.STANDARD).count();
         StringBuilder info = new StringBuilder(128).append(String.format("%.2fs", totalMs / 1000))
                 .append(", engine ").append(CliOptions.label(options.engine()));
         if (AlloyBatch.isSat4j(options.alloy())) info.append(", ").append(st.translations).append(" translations");
         else info.append(", solver ").append(options.alloy().solver.id());
         if (options.engine() == AlloyBatch.Engine.INCREMENTAL)
-            info.append(", ").append(st.groups).append(" shared CNFs, ").append(fallback).append(" fallback");
+            info.append(", ").append(st.groups).append(" shared CNFs, ").append(standard).append(" standard, ")
+                    .append(fallback).append(" fallback");
         if (solutionMs > 0) info.append(String.format(", %.2fs writing solutions", solutionMs / 1000));
         out.println("(" + info + ")");
     }
@@ -153,6 +155,7 @@ final class TestReport {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("commands", rows.stream().filter(AlloyTest.Row::isCommand).count());
         for (AlloyTest.Status s : AlloyTest.Status.values()) summary.put(CliOptions.label(s), count(rows, s));
+        summary.put("standard", rows.stream().filter(r -> r.engine() == AlloyBatch.Engine.STANDARD).count());
         summary.put("fallback", rows.stream().filter(r -> r.engine() == AlloyBatch.Engine.FALLBACK).count());
         summary.put("translations", st.translations);
         summary.put("groups", st.groups);

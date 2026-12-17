@@ -74,6 +74,16 @@ public final class CapturingSolver implements SATSolver {
 
     /** Solve the captured CNF under the given assumption literals. */
     public boolean solve(int... assumptions) {
+        Boolean r = solve(0, assumptions);
+        if (r == null) throw new SATAbortedException("SAT4J timed out");
+        return r;
+    }
+
+    /**
+     * Solve under the given assumptions, giving up after {@code limitMs} ms (0 = no limit).
+     * Returns null if the limit was reached; the solver can be used again afterwards.
+     */
+    public Boolean solve(long limitMs, int... assumptions) {
         solveCount++;
         if (contradiction) {
             lastResult = Boolean.FALSE;
@@ -83,11 +93,14 @@ public final class CapturingSolver implements SATSolver {
             int v = Math.abs(lit);
             if (v < 1 || v > vars) throw new IllegalArgumentException("assumption " + lit + " !in [1.." + vars + "]");
         }
+        if (limitMs > 0) solver.setTimeoutMs(limitMs);
+        else solver.setTimeout(Integer.MAX_VALUE);
         try {
             lastResult = solver.isSatisfiable(new VecInt(assumptions.clone()));
             return lastResult;
         } catch (TimeoutException e) {
-            throw new SATAbortedException("SAT4J timed out", e);
+            lastResult = null;
+            return null;
         }
     }
 

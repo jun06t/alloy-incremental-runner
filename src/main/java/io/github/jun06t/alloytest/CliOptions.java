@@ -61,6 +61,10 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
             runner options:
               --engine E              incremental (default, shared CNF) or baseline (standard Alloy)
               --batch-size N          max commands per shared CNF (0 = whole group, default)
+              --min-shared-ms MS      share a CNF only if translating it takes at least MS ms
+                                      (default 100; 0 = always); else run with standard Alloy
+              --no-solve-limit        keep solving on the shared CNF even when a solve takes longer
+                                      than the translation (default: re-solve with standard Alloy)
               --known-failures FILE   commands expected not to match expect (XFAIL); repeatable.
                                       Lines: <file> <command label> [reason]
               --solutions WHICH       solution files with --output: failed (default; SAT commands
@@ -135,7 +139,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
             }
             // Options with a value take it after '=' or from the next argument.
             boolean takesValue = switch (a) {
-                case "--engine", "--batch-size", "--json", "--known-failures", "--solutions", "-o", "--output",
+                case "--engine", "--batch-size", "--min-shared-ms", "--json", "--known-failures", "--solutions", "-o", "--output",
                      "-t", "--type", "-c", "--command", "-r", "--repeat", "-d", "--depth", "-y", "--ymmetry",
                      "--symmetry", "-u", "--unrolls", "-s", "--solver" -> true;
                 default -> false;
@@ -151,6 +155,8 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
                 // runner options
                 case "--engine" -> engine = v;
                 case "--batch-size" -> settings = settings.withBatchSize(number(v, a));
+                case "--min-shared-ms" -> settings = settings.withMinSharedMs(number(v, a));
+                case "--no-solve-limit" -> settings = settings.withSolveLimit(false);
                 case "--json" -> json = v;
                 case "--known-failures" -> known.load(v);
                 case "--solutions" -> solutions = v;
@@ -193,6 +199,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
                 default -> throw new UsageException("--solutions must be failed, all or none");
             };
             if (settings.batchSize() < 0) throw new UsageException("--batch-size must be >= 0");
+            if (settings.minSharedMs() < 0) throw new UsageException("--min-shared-ms must be >= 0");
             if (!SolutionFiles.TYPES.contains(type)) throw new UsageException("-t/--type must be one of " + SolutionFiles.TYPES);
             if (repeat < 0) throw new UsageException("-r/--repeat must be >= 0");
             if (paths.isEmpty()) throw new UsageException("no PATH given");
