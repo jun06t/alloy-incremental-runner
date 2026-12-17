@@ -32,3 +32,6 @@ target/
 out/
 *.cnf
 results/raw/
+
+# Release jars (scripts/build-jar.sh)
+dist/

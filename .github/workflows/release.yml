@@ -1,0 +1,64 @@
+name: release
+
+# Push a tag vX.Y.Z (matching the VERSION file) to build the jar, run the tests
+# and publish a GitHub Release with alloy-test-X.Y.Z.jar and its SHA-256.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # This repository uses SHA-256 object IDs; actions/checkout cannot fetch them.
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/cache@v4
+        with:
+          path: .alloy
+          key: alloy-6.2.0-${{ hashFiles('scripts/setup.sh') }}
+      - name: Check that the tag matches VERSION
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          [[ "${GITHUB_REF_NAME}" == "v${version}" ]] || {
+            echo "tag ${GITHUB_REF_NAME} does not match VERSION ${version}" >&2; exit 1; }
+      - name: Download Alloy 6.2.0 and check its SHA-256
+        run: scripts/setup.sh
+      - name: Differential tests against standard Alloy (also builds the jar)
+        run: scripts/test.sh
+      - name: Build the release jar
+        run: scripts/build-jar.sh
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          cat > notes.md <<NOTES
+          alloy-test ${version}: runs the \`run\`/\`check\` commands of Alloy 6.2.0 \`.als\` files and compares them with \`expect\`.
+
+          The Alloy jar is not included. Download [Alloy 6.2.0](https://github.com/AlloyTools/org.alloytools.alloy/releases/tag/v6.2.0) (\`org.alloytools.alloy.dist.jar\`, SHA-256 \`6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d\`) and put it in the same folder as this jar:
+
+          \`\`\`bash
+          java -jar alloy-test-${version}.jar run path/to/models/
+          java -jar alloy-test-${version}.jar run path/to/models/ --engine baseline
+          \`\`\`
+
+          Requires Java 17 or later. See the README for options, limitations and benchmark results.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/alloy-test-${version}.jar" "dist/alloy-test-${version}.jar.sha256" \
+            --repo "${GITHUB_REPOSITORY}" --title "alloy-test ${version}" --notes-file notes.md

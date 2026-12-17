@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # alloy-test: run the run/check commands of .als files and compare them with expect.
 # Usage: bin/alloy-test run [--engine incremental|baseline] [--batch-size N] [--json FILE] PATH...
-# Compiles the PoC sources on first use (or when a source is newer than the build).
+# Builds dist/alloy-test-<VERSION>.jar on first use, or when a source is newer than it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
-P="$ROOT/poc/incremental-sat"
-[[ -f "$JAR" ]] || { echo "missing $JAR; run scripts/setup.sh" >&2; exit 2; }
-stamp="$P/build/.stamp"
-if [[ ! -f "$stamp" ]] || [[ -n "$(find "$P/src" -name '*.java' -newer "$stamp" -print -quit)" ]]; then
-  mkdir -p "$P/build"
-  javac --release 17 -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java >&2
-  touch "$stamp"
+ALLOY_JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
+[[ -f "$ALLOY_JAR" ]] || { echo "missing $ALLOY_JAR; run scripts/setup.sh" >&2; exit 2; }
+JAR="$ROOT/dist/alloy-test-$(tr -d '[:space:]' < "$ROOT/VERSION").jar"
+if [[ ! -f "$JAR" ]] || [[ -n "$(find "$ROOT/poc/incremental-sat/src" "$ROOT/VERSION" -newer "$JAR" -print -quit)" ]]; then
+  "$ROOT/scripts/build-jar.sh" >&2
 fi
-exec "$ROOT/scripts/java.sh" -Dorg.slf4j.simpleLogger.defaultLogLevel=warn -cp "$JAR:$P/build" AlloyTest "$@"
+exec "$ROOT/scripts/java.sh" -cp "$ALLOY_JAR:$JAR" AlloyTest "$@"

@@ -87,7 +87,21 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 
 各 Step の実行コマンド、方法、分かったことは [docs/results.md](docs/results.md)（英語）にあります。
 
-## 使い方
+## リリースの jar を使う
+
+GitHub Release には `alloy-test-X.Y.Z.jar` と、その SHA-256 があります。Alloy の jar は
+含まれていません。[Alloy 6.2.0](https://github.com/AlloyTools/org.alloytools.alloy/releases/tag/v6.2.0)
+（`org.alloytools.alloy.dist.jar`）をダウンロードし、同じフォルダに置いてください。Java 17 以上が必要です。
+
+```bash
+java -jar alloy-test-X.Y.Z.jar run path/to/models/
+java -jar alloy-test-X.Y.Z.jar --version      # 見つかった Alloy のバージョンも表示する
+```
+
+`alloy-test` は Alloy の内部実装を読むため、6.2.0 以外の Alloy では実行を止めます（終了コード 2）。
+内部実装はバージョンごとに異なるためです。
+
+## ソースから使う
 
 必要なもの：Java 17 以上（`java`、`javac`）、`curl`、`shasum` または `sha256sum`。
 
@@ -98,6 +112,9 @@ bin/alloy-test run fixtures/                       # CNF を共有して実行�
 bin/alloy-test run fixtures/ --engine baseline     # 標準の Alloy で、命令ごとに変換する
 bin/alloy-test run fixtures/ --json report.json    # 機械可読なレポートも書き出す
 ```
+
+`bin/alloy-test` は、初回と、ソースが jar より新しいときに、`scripts/build-jar.sh` で
+`dist/alloy-test-<VERSION>.jar` を作ります。
 
 命令ごとに1行出力されます。結果は `PASS`、`FAIL`、`ERROR`（答えが得られなかった。UNSAT としては
 扱わない）、`NOEXPECT` のいずれかで、使ったエンジン（`incremental`、`fallback`、`baseline`）も
@@ -147,7 +164,10 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
   Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
   AlloyTest.java          Step 6：alloy-test CLI
-bin/alloy-test            CLI の実行用スクリプト（初回にコンパイルする）
+bin/alloy-test            CLI の実行用スクリプト（ソースが変わったときに jar を作り直す）
+scripts/build-jar.sh      dist/alloy-test-<VERSION>.jar と SHA-256 を作る
+VERSION                   リリースのバージョン。タグ vX.Y.Z と一致させる
+.github/workflows/        test.yml（push と PR でテスト）、release.yml（タグでリリース）
 scripts/test.sh           標準の Alloy と比べるテスト。CI で実行する
 benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py、order_check.py
 fixtures/static/          expect 付きの静的な Alloy モデル
@@ -155,6 +175,13 @@ fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
 fixtures/errors/          構文エラーを含むファイル（CLI のテスト用）
 docs/results.md           各 Step の結果と分かったこと
 ```
+
+## リリースの手順
+
+1. `VERSION` にバージョンを書き、`main` にマージします。
+2. 同じバージョンのタグを push します：`git tag v0.1.0 && git push origin v0.1.0`
+3. `release.yml` が、タグと `VERSION` が一致するかを確認します。そのうえで `scripts/test.sh` を
+   実行し、jar を作って、jar と SHA-256 を付けた GitHub Release を公開します。
 
 ## 制限事項
 
