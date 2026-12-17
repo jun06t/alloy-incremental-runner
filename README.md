@@ -35,16 +35,27 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 2. For each command, take its goal: the predicate body for `run`, the negated
    assertion for `check`. Guard it with a fresh selector relation, which has exactly
    one SAT variable.
+   Before guarding, each static goal is skolemized on its own, and goals share skolem
+   relations. Without this, Kodkod does not skolemize existentials under a guard, and
+   solving became up to 350x slower (see Step 5 in [docs/results.md](docs/results.md)).
 3. Translate the guarded problem once. Read each selector's variable number from
    Kodkod's `Translation`. Variable numbers are never guessed.
 4. Answer each command by solving the same CNF under assumptions that switch on only
    its selector (SAT4J's incremental solving).
-5. Check each answer against standard Alloy. For SAT answers, check that the decoded
-   instance satisfies the facts and that command's goal.
+5. For SAT answers, check that the decoded instance satisfies the facts and that
+   command's goal. `bin/alloy-test` then compares the answer with `expect`.
+   It does not run standard Alloy again. The differential tests (`AlloyBatch`,
+   `scripts/test.sh`) also run standard Alloy and compare every answer with it.
 
 Temporal models are translated once per trace length, as Pardinus does, and every
-command that is still open is solved on each length's CNF. Commands that are not
-supported (for example greedy commands with a parent) are run with standard Alloy. They are reported as `fallback` and are never skipped.
+command that is still open is solved on each length's CNF.
+
+Some commands run with standard Alloy instead, and are reported as `fallback`:
+
+- commands that are not supported, for example greedy commands with a parent;
+- commands whose shared CNF fails to build or solve, out-of-memory errors included.
+
+No command is skipped, and an error is never reported as UNSAT.
 
 ## Status
 
