@@ -54,10 +54,10 @@ supported (for example greedy commands with a parent) are run with standard Allo
 | 2 | Kodkod: translate once, answer several tests via selectors | pass |
 | 3 | Alloy static models end to end | pass |
 | 4 | Alloy 6 temporal models (Pardinus) | pass |
-| 5 | Benchmarks on public models | not started |
+| 5 | Benchmarks on generated public models | pass (correctness); faster when translation dominates |
 | 6 | Go/No-Go, CLI | not started |
 
-Results so far (correctness only, not benchmarks):
+Results so far:
 
 - Step 2: 21 Kodkod-level tests in 5 scenarios match standard Kodkod.
   They need 5 translations instead of 21.
@@ -67,6 +67,11 @@ Results so far (correctness only, not benchmarks):
   trace length of each SAT instance. They need 26 translations instead of 60. Pardinus
   translates once per trace length, so the reuse is per length.
 - A negative control that deliberately breaks the selector mapping is detected (exit 1).
+- Step 5: 555 generated commands in 15 models match standard Alloy and `expect`.
+  Translation plus solving, median, 100 commands: 3.3x faster on a model with heavier
+  shared facts (242 → 73 ms) and 2.5x on a temporal model (377 → 151 ms). On a model whose
+  translation is already cheap, the result was 0.85–1.3x: solving the shared CNF is slower,
+  which cancels the saved translations.
 
 Commands, method and findings for each step are in [docs/results.md](docs/results.md).
 
@@ -81,6 +86,7 @@ poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
 poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
 poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+benchmarks/run.sh                                              # Step 5 (no other Java work running)
 ```
 
 Each run prints a table per command and exits with 1 if any answer differs.
@@ -95,6 +101,8 @@ main class through `scripts/java.sh`, which reads these environment variables:
 | `JAVA_XMX` | Max heap (default `2g`) |
 | `LOWPRIO=1` | Lowest CPU priority (`nice`, plus `taskpolicy -b` on macOS), so experiments do not disturb other work. Do not use it for benchmarks. |
 | `DEBUG_GROUPS=1` | `AlloyBatch` prints how commands were grouped |
+| `DEBUG_SOLVE=1` | `AlloyBatch` prints the solve time of each command on the shared CNF |
+| `PRE_SKOLEMIZE=0` | Turn off per-goal skolemization (for comparison only; much slower) |
 
 ## Layout
 
@@ -108,6 +116,9 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   AlloyFrame.java         Kodkod problem that Alloy builds for a command
   CountingSat4jFactory.java  Alloy's default SAT4J solver, counting translations (baseline)
   AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
+  SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
+  Bench.java              Step 5: time one engine on one file (JSON line)
+benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py
 fixtures/static/          static Alloy models with expect values
 fixtures/temporal/        temporal (Alloy 6) models with expect values
 docs/results.md           per-step results and findings

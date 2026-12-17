@@ -314,3 +314,119 @@ change the decoded trace and the trace length at which commands become SAT.
   taken from the Kodkod options instead.
 - **Trace output.** SAT traces are checked as Kodkod `TemporalInstance`s. They are not
   converted back to Alloy's instance format, the same as in Step 3.
+
+## Step 5: benchmarks on generated models — pass (correctness), mixed (speed)
+
+### Models
+
+`benchmarks/gen.py` writes three families of public, self-made models with 5, 10, 20,
+50 and 100 `run`/`check` commands each, all with the same scope inside a file. The
+generator uses a fixed seed, so it always writes the same files.
+
+| Family | Model | Scope | What it stresses |
+| --- | --- | --- | --- |
+| `static` | directed graph, one sig, two small facts | `for 6` | many cheap translations |
+| `domain` | people, teams, projects, tasks: 5 sigs, 9 fields, 10 shared facts | `for 4` | shared facts that cost more to translate |
+| `temporal` | job lifecycle with `var` fields | `for 3 but 5 steps` | one translation per trace length |
+
+Commands come from parameterised templates, in shuffled order, with about 5% repeats.
+`--fill-expect` runs the standard Alloy CLI on each file and writes its answers as the
+`expect` values, so no expected result is guessed. Every file therefore has `expect 1` and
+`expect 0` commands, which Alloy runs with different symmetry settings: each file forms
+two groups.
+
+### Method
+
+```bash
+benchmarks/run.sh            # all models; results/raw/<timestamp>/ (gitignored)
+```
+
+- `run.sh` refuses to start while another `java` process runs, and does not use `LOWPRIO`.
+- For each model, `AlloyBatch` first checks correctness: both engines, model checks on.
+- `Bench` then times one engine per JVM (`-Xmx4g`, the same jar and options).
+  - Each JVM does 2 warmup runs and 5 measured runs, and the median is reported.
+  - Times cover translation and solving of all commands. They do not include parsing (about
+    the same for both engines), JVM start-up, or decoding SAT instances back to Alloy.
+  - Standard Alloy (A) runs `TranslateAlloyToKodkod.execute_command` per command with
+    Alloy's default SAT4J solver. The shared CNF (B) runs `AlloyBatch.runIncremental`, with
+    its prep (goal extraction and skolemization) timed separately.
+  - Peak RSS comes from `/usr/bin/time -l` for the whole JVM.
+- On the 100-command models, B is also timed with `--batch-size` 5, 10, 20 and 50.
+- `benchmarks/sanity/expect-mismatch.als` (a copy of `domain-010` with one `expect` flipped)
+  must make `AlloyBatch` report exactly one FAIL.
+
+Conditions: Apple M5 Pro (18 cores), 48 GB, macOS 26.6, OpenJDK 27.0.1.1. No other Alloy
+or Java work ran, but other software kept the load average at about 4.8. Each
+configuration was measured in one `run.sh` invocation. Differences of about 10–20 % between
+neighbouring rows are within run-to-run noise.
+
+### Result: correctness
+
+All 15 models, 555 commands in total: answers equal standard Alloy and every `expect`
+(SAT instances and traces checked with the Kodkod `Evaluator`; trace lengths equal). The
+answer strings of the two `Bench` engines are identical in every timed configuration,
+batch sizes included. The sanity model fails exactly one command (`FAIL: 1 of 10 commands`).
+
+### Result: time (median ms, translation + solving)
+
+| Model | Commands | Translations A → B | A total | B total | A / B | Solve A / B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| domain | 5 | 5 → 2 | 29 | 19 | 1.5x | 5 / 4 |
+| domain | 10 | 10 → 2 | 47 | 22 | 2.1x | 5 / 6 |
+| domain | 20 | 20 → 2 | 72 | 28 | 2.6x | 9 / 9 |
+| domain | 50 | 50 → 2 | 118 | 37 | 3.2x | 17 / 14 |
+| domain | 100 | 100 → 2 | 242 | 73 | 3.3x | 49 / 44 |
+| static | 5 | 5 → 1 | 14 | 12 | 1.2x | 3 / 5 |
+| static | 10 | 10 → 2 | 22 | 25 | 0.9x | 4 / 11 |
+| static | 20 | 20 → 2 | 38 | 40 | 1.0x | 10 / 26 |
+| static | 50 | 50 → 2 | 68 | 53 | 1.3x | 14 / 33 |
+| static | 100 | 100 → 2 | 171 | 186 | 0.9x | 64 / 154 |
+| temporal | 5 | 18 → 9 | 32 | 18 | 1.8x | 3 / 4 |
+| temporal | 10 | 36 → 9 | 34 | 21 | 1.7x | 4 / 4 |
+| temporal | 20 | 84 → 10 | 73 | 45 | 1.6x | 11 / 18 |
+| temporal | 50 | 217 → 10 | 217 | 126 | 1.7x | 41 / 42 |
+| temporal | 100 | 404 → 10 | 377 | 151 | 2.5x | 68 / 53 |
+
+Largest CNF (clauses, A / B), 100 commands: domain 5718 / 8324, static 4416 / 6755,
+temporal 5321 / 6821. Peak RSS stayed between 140 and 450 MB for both engines, with no
+consistent difference. It is dominated by the JVM and Alloy, not by the CNF.
+
+### Result: batch size (100 commands, B)
+
+| Batch size | domain: translations / ms | static: translations / ms | temporal: translations / ms |
+| ---: | ---: | ---: | ---: |
+| 5 | 21 / 122 | 21 / 278 | 99 / 273 |
+| 10 | 11 / 101 | 11 / 327 | 54 / 229 |
+| 20 | 6 / 86 | 6 / 215 | 30 / 188 |
+| 50 | 3 / 88 | 3 / 262 | 15 / 171 |
+| all | 2 / 73 | 2 / 186 | 10 / 151 |
+| standard (A) | 100 / 242 | 100 / 171 | 404 / 377 |
+
+### Findings
+
+- **The gain is the translation time saved, minus a slower solve.** Where translation
+  costs more than solving (domain, temporal), B is 1.5–3.3x faster, and the gain grows with
+  the number of commands. Where translation is already cheap (static graph, a few ms per
+  command), B is between 0.85x and 1.3x: the saved translations are eaten by solving.
+- **Solving a shared CNF is slower per command.** The shared CNF has the guards of all
+  commands, and SAT4J keeps learnt clauses and heuristics across solves. In the static
+  family this made total solving 1.7–2.8x slower than solving each command alone, with no
+  single slow command. The other families did not show this.
+- **Skolemization must be done per goal (fixed in this step).** Kodkod skolemizes
+  top-level existentials only. Under a guard `sel => some x | ...`, it no longer does, and
+  the CNF got much harder. With the static model at scope 10, one UNSAT command took 1.7 s
+  instead of 20 ms, the same as standard Alloy with `skolemDepth = -1`. B now skolemizes
+  each static goal before guarding it. Each goal's skolem relations would also take up
+  Kodkod's symmetry-breaking budget (20 bits, relations ordered by arity then name), which
+  made some checks 100x slower. Goals now share skolem relations with the same arity and
+  bounds, named to sort after the model's relations (`SkolemSlots`). With 20 commands at
+  scope 12, B went from 44.7 s to 0.22 s (A: 0.13 s). Temporal goals are not skolemized
+  this way yet.
+- **Smaller batches cost more.** Every batch size below "all" was slower than one CNF per
+  group. On domain and temporal, every batch size was still faster than A. There is no reason here to
+  limit the batch size. Batches mainly bound memory, and the CNF stays small at these sizes.
+- **Two groups per file.** Because `expect 1` turns symmetry breaking off, each file needs
+  two translations (domain, static) or two per trace length (temporal), not one.
+- **What these numbers do not cover:** JVM start-up (B and A share it in a batch run),
+  decoding instances into Alloy's format, models with large scopes or many sigs, and other
+  SAT solvers (MiniSat, Glucose, etc.). Only SAT4J was measured.

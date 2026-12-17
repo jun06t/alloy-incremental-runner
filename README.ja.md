@@ -53,10 +53,10 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 | 2 | Kodkod：1回の変換で、複数のテストを selector で判定 | 合格 |
 | 3 | Alloy の静的モデルを end-to-end で実行 | 合格 |
 | 4 | Alloy 6 の時間モデル（Pardinus） | 合格 |
-| 5 | 公開モデルでのベンチマーク | 未着手 |
+| 5 | 生成した公開モデルでのベンチマーク | 合格（正しさ）。変換の比重が大きいモデルで速くなる |
 | 6 | Go/No-Go の判断、CLI | 未着手 |
 
-ここまでの結果（正しさの確認のみで、ベンチマークではありません）：
+ここまでの結果：
 
 - Step 2：5シナリオ・21テストで、標準の Kodkod と判定が一致しました。変換回数は21回から5回に減りました。
 - Step 3：3つの Alloy ファイル・30命令（SAT 18 / UNSAT 12）で、標準の Alloy と `expect` の値に
@@ -65,6 +65,10 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
   trace の長さに一致しました。変換回数は60回から26回に減りました。Pardinus は trace の長さごとに
   変換するため、再利用も長さごとになります。
 - selector と変数の対応を意図的にずらすと、比較が失敗します（終了コード 1）。
+- Step 5：生成した15モデル・555命令で、標準の Alloy と `expect` の値に一致しました。100命令での
+  変換と求解の時間（中央値）は、共有する fact が重いモデルで3.3倍速く（242 → 73 ms）、時間モデルで
+  2.5倍速く（377 → 151 ms）なりました。変換がもともと軽いモデルでは0.85〜1.3倍でした。共有した
+  CNF の求解が遅くなり、変換を減らした分が相殺されるためです。
 
 各 Step の実行コマンド、方法、分かったことは [docs/results.md](docs/results.md)（英語）にあります。
 
@@ -79,6 +83,7 @@ poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
 poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
 poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
+benchmarks/run.sh                                              # Step 5（他の Java の作業がないときに実行する）
 ```
 
 実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
@@ -93,6 +98,8 @@ main クラスを `scripts/java.sh` 経由で実行します。`scripts/java.sh`
 | `JAVA_XMX` | 最大ヒープ（既定値 `2g`） |
 | `LOWPRIO=1` | CPU 優先度を最低にして実行します（`nice`、macOS では `taskpolicy -b` も使用）。同じマシンの他の作業に影響を与えないためのものです。計測値が変わるので、ベンチマークでは使いません。 |
 | `DEBUG_GROUPS=1` | `AlloyBatch` が命令のグループ分けを表示します |
+| `DEBUG_SOLVE=1` | `AlloyBatch` が、共有した CNF での命令ごとの求解時間を表示します |
+| `PRE_SKOLEMIZE=0` | 命令ごとの skolem 化を止めます（比較用。大幅に遅くなります） |
 
 ## 構成
 
@@ -106,6 +113,9 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
   CountingSat4jFactory.java  Alloy 既定の SAT4J Solver。変換回数を数える（比較用）
   AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
+  SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
+  Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
+benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py
 fixtures/static/          expect 付きの静的な Alloy モデル
 fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
 docs/results.md           各 Step の結果と分かったこと
