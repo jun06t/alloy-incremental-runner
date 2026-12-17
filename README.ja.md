@@ -73,11 +73,11 @@ scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし�
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als   # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als   # Step 3
 ```
 
 実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
-`KodkodSmoke` と `StaticBatch` に `--corrupt-mapping` を付けると、必ず失敗するはずの
+`KodkodSmoke` と `AlloyBatch` に `--corrupt-mapping` を付けると、必ず失敗するはずの
 確認用の実行になります。
 
 `poc/incremental-sat/run.sh` は、ソースを Alloy の jar に対してコンパイルし、指定した
@@ -87,7 +87,7 @@ main クラスを `scripts/java.sh` 経由で実行します。`scripts/java.sh`
 | --- | --- |
 | `JAVA_XMX` | 最大ヒープ（既定値 `2g`） |
 | `LOWPRIO=1` | CPU 優先度を最低にして実行します（`nice`、macOS では `taskpolicy -b` も使用）。同じマシンの他の作業に影響を与えないためのものです。計測値が変わるので、ベンチマークでは使いません。 |
-| `DEBUG_GROUPS=1` | `StaticBatch` が命令のグループ分けを表示します |
+| `DEBUG_GROUPS=1` | `AlloyBatch` が命令のグループ分けを表示します |
 
 ## 構成
 
@@ -99,7 +99,7 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   CapturingFactory.java   Kodkod に渡す SATFactory。変換回数を数える
   KodkodSmoke.java        Step 2
   AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
-  StaticBatch.java        Step 3
+  AlloyBatch.java        Step 3
 fixtures/static/          expect 付きの静的な Alloy モデル
 docs/results.md           各 Step の結果と分かったこと
 ```

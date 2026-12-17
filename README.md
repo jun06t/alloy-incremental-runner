@@ -75,11 +75,11 @@ scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SH
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als   # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als   # Step 3
 ```
 
 Each run prints a table per command and exits with 1 if any answer differs.
-Add `--corrupt-mapping` to `KodkodSmoke` or `StaticBatch` to run the negative control,
+Add `--corrupt-mapping` to `KodkodSmoke` or `AlloyBatch` to run the negative control,
 which must fail.
 
 `poc/incremental-sat/run.sh` compiles the sources against the Alloy jar and runs the given
@@ -89,7 +89,7 @@ main class through `scripts/java.sh`, which reads these environment variables:
 | --- | --- |
 | `JAVA_XMX` | Max heap (default `2g`) |
 | `LOWPRIO=1` | Lowest CPU priority (`nice`, plus `taskpolicy -b` on macOS), so experiments do not disturb other work. Do not use it for benchmarks. |
-| `DEBUG_GROUPS=1` | `StaticBatch` prints how commands were grouped |
+| `DEBUG_GROUPS=1` | `AlloyBatch` prints how commands were grouped |
 
 ## Layout
 
@@ -101,7 +101,7 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   CapturingFactory.java   SATFactory handed to Kodkod; counts translations
   KodkodSmoke.java        Step 2
   AlloyFrame.java         Kodkod problem that Alloy builds for a command
-  StaticBatch.java        Step 3
+  AlloyBatch.java        Step 3
 fixtures/static/          static Alloy models with expect values
 docs/results.md           per-step results and findings
 ```

@@ -130,11 +130,13 @@ so the comparison does detect a wrong mapping.
 
 ## Step 3: Alloy static models end to end — pass
 
+(The runner was called `StaticBatch` when Step 3 was done. It was renamed `AlloyBatch` in Step 4, when temporal support was added.)
+
 ```bash
 F="fixtures/static/owner.als fixtures/static/graph.als fixtures/static/misc.als"
-poc/incremental-sat/run.sh StaticBatch $F
-poc/incremental-sat/run.sh StaticBatch --corrupt-mapping $F   # must FAIL (exit 1)
-DEBUG_GROUPS=1 poc/incremental-sat/run.sh StaticBatch $F      # print group keys
+poc/incremental-sat/run.sh AlloyBatch $F
+poc/incremental-sat/run.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
+DEBUG_GROUPS=1 poc/incremental-sat/run.sh AlloyBatch $F      # print group keys
 ```
 
 ### Route taken: B (selectors injected at the Kodkod level)

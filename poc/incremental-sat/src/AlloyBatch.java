@@ -39,10 +39,10 @@ import kodkod.util.ints.IntSet;
  * Commands that are not supported yet are run with standard Alloy instead
  * (engine "fallback"); they are never skipped and never counted as UNSAT.
  *
- * <p>Usage: {@code StaticBatch file.als...}. Exit code 1 if any answer differs
+ * <p>Usage: {@code AlloyBatch file.als...}. Exit code 1 if any answer differs
  * from standard Alloy, differs from its {@code expect}, or fails.
  */
-public final class StaticBatch {
+public final class AlloyBatch {
 
     /** One command and everything known about it. */
     static final class Cmd {
@@ -93,7 +93,7 @@ public final class StaticBatch {
         }
         if (corruptMapping) System.out.println("NEGATIVE CONTROL: selector mapping is rotated on purpose");
         if (files.isEmpty()) {
-            System.err.println("usage: StaticBatch [--corrupt-mapping] file.als...");
+            System.err.println("usage: AlloyBatch [--corrupt-mapping] file.als...");
             System.exit(2);
         }
         List<Cmd> all = new ArrayList<>();
@@ -327,5 +327,5 @@ public final class StaticBatch {
         return i < 0 ? path : path.substring(i + 1);
     }
 
-    private StaticBatch() {}
+    private AlloyBatch() {}
 }
