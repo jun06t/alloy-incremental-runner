@@ -72,4 +72,14 @@ python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["summary"]; asser
 # CLI: usage errors exit 2
 expect_exit 2 cli-usage              $CLI run --engine nope fixtures
 
+# Release jar: runs with java -jar next to the Alloy jar, and refuses to run without it
+scripts/build-jar.sh > "$OUT/build-jar.txt"
+JARDIR="$OUT/jar"; mkdir -p "$JARDIR/alone"
+RELJAR=$(ls dist/alloy-test-*.jar)
+cp "$RELJAR" .alloy/org.alloytools.alloy.dist.jar "$JARDIR/"
+cp "$RELJAR" "$JARDIR/alone/"
+expect_exit 0 jar-version            java -jar "$JARDIR/$(basename "$RELJAR")" --version
+expect_exit 0 jar-run                java -jar "$JARDIR/$(basename "$RELJAR")" run "${FIXTURES[@]}"
+expect_exit 2 jar-without-alloy      java -jar "$JARDIR/alone/$(basename "$RELJAR")" run "${FIXTURES[@]}"
+
 echo "all tests passed"
