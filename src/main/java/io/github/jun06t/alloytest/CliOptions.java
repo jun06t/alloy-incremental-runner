@@ -88,10 +88,13 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
 
             exit code: 0 no FAIL/XPASS/ERROR, 1 otherwise, 2 usage error""";
 
-    /** Parses {@code run [options] PATH...}. Create it after the log level is set: A4Options loads the solvers. */
-    static CliOptions parse(String... args) throws UsageException, IOException {
+    /**
+     * Parses {@code run [options] PATH...}; the options change {@code base}. Call it after the
+     * log level is set: A4Options loads the solvers.
+     */
+    static CliOptions parse(AlloyBatch.Settings base, String... args) throws UsageException, IOException {
         if (args.length == 0 || !"run".equals(args[0])) throw new UsageException("expected the subcommand 'run'");
-        Parser p = new Parser();
+        Parser p = new Parser(base.withVerbose(false));
         for (int i = 1; i < args.length; i++) i = p.option(args, i);
         return p.build();
     }
@@ -100,7 +103,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
     private static final class Parser {
         private final List<String> paths = new ArrayList<>();
         private final KnownFailures known = new KnownFailures();
-        private AlloyBatch.Settings settings = AlloyBatch.Settings.fromEnv().withVerbose(false);
+        private AlloyBatch.Settings settings;
         private String engine = "incremental";
         private String solutions = "failed";
         private String type = "table";
@@ -116,6 +119,10 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
         private boolean quiet;
         private boolean verbose;
         private boolean color = true;
+
+        Parser(AlloyBatch.Settings settings) {
+            this.settings = settings;
+        }
 
         /** Reads the option at args[i]; returns the index of the last argument it used. */
         int option(String[] args, int i) throws UsageException, IOException {

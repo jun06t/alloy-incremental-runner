@@ -44,8 +44,8 @@ import kodkod.util.ints.IntSet;
  * Commands that are not supported yet are run with standard Alloy instead
  * (engine "fallback"); they are never skipped and never counted as UNSAT.
  *
- * <p>Usage: {@code AlloyBatch file.als...}. Exit code 1 if any answer differs
- * from standard Alloy, differs from its {@code expect}, or fails.
+ * <p>{@link #compare} runs both engines on a file, for the tests and for
+ * {@code CompareEngines} (experiments/).
  */
 public final class AlloyBatch {
 
@@ -98,6 +98,10 @@ public final class AlloyBatch {
 
         Settings withCorruptMapping(boolean v) {
             return new Settings(verbose, checkModels, batchSize, v, preSkolemize, debugGroups, debugSolve, failShared);
+        }
+
+        Settings withFailShared(boolean v) {
+            return new Settings(verbose, checkModels, batchSize, corruptMapping, preSkolemize, debugGroups, debugSolve, v);
         }
     }
 
@@ -164,66 +168,24 @@ public final class AlloyBatch {
         }
     }
 
-    /** Translations of one file by each engine. */
-    record Translations(int standard, int shared) {}
+    /**
+     * Both engines on one file.
+     *
+     * @param commands              every command, with the answer of each engine
+     * @param standardTranslations  CNF translations made by standard Alloy
+     * @param sharedTranslations    CNF translations made by the shared-CNF engine (and its fallback)
+     */
+    record Comparison(List<Cmd> commands, int standardTranslations, int sharedTranslations) {
 
-    public static void main(String[] args) throws Exception {
-        List<String> files = new ArrayList<>();
-        Settings settings = Settings.fromEnv();
-        for (String a : args) {
-            if ("--corrupt-mapping".equals(a)) settings = settings.withCorruptMapping(true);
-            else if (a.startsWith("--batch-size=")) settings = settings.withBatchSize(Integer.parseInt(a.substring(13)));
-            else files.add(a);
-        }
-        if (settings.corruptMapping()) System.out.println("NEGATIVE CONTROL: selector mapping is rotated on purpose");
-        if (files.isEmpty()) {
-            System.err.println("usage: AlloyBatch [--corrupt-mapping] [--batch-size=N] file.als...");
-            System.exit(2);
-        }
-        List<Cmd> all = new ArrayList<>();
-        int baselineTranslations = 0;
-        int sharedTranslations = 0;
-        for (String file : files) {
-            Translations t = runFile(file, all, settings);
-            baselineTranslations += t.standard();
-            sharedTranslations += t.shared();
-        }
-
-        System.out.println();
-        System.out.printf("%-22s %3s %-6s %-24s %-6s %-8s %-11s %-7s %-12s %-5s %s%n",
-                "file", "#", "kind", "label", "expect", "baseline", "incremental", "length", "engine", "model", "result");
-        int fail = 0;
-        for (Cmd c : all) {
-            String len = c.baselineLength < 0 && c.length < 0 ? "-"
-                    : (c.baselineLength < 0 ? "-" : String.valueOf(c.baselineLength)) + "/" + (c.length < 0 ? "-" : String.valueOf(c.length));
-            System.out.printf("%-22s %3d %-6s %-24s %-6s %-8s %-11s %-7s %-12s %-5s %s%n",
-                    shortName(c.file), c.index, c.command.check ? "check" : "run", c.command.label, c.expect(),
-                    sat(c.baseline), sat(c.incremental), len, c.engine.label(), c.modelOk ? "ok" : "NG", c.pass() ? "PASS" : "FAIL");
-            if (c.error != null) System.out.println("    error: " + c.error);
-            if (c.unsupported != null) System.out.println("    fallback reason: " + c.unsupported);
-            if (!c.pass()) fail++;
-        }
-        System.out.println();
-        System.out.println("length: trace length of the SAT instance, standard/shared (temporal only)");
-        System.out.println("translations: standard=" + baselineTranslations + " shared=" + sharedTranslations
-                + " (plus " + all.stream().filter(c -> c.engine != Engine.INCREMENTAL).count() + " fallback)");
-        if (fail > 0) {
-            System.out.println("FAIL: " + fail + " of " + all.size() + " commands");
-            System.exit(1);
-        }
-        System.out.println("OK: all " + all.size() + " commands match standard Alloy and their expect");
+        /** Commands whose answers differ between the engines, differ from expect, or failed. */
+        List<Cmd> failures() { return commands.stream().filter(c -> !c.pass()).toList(); }
     }
 
-    /** Parse a file, run both engines and keep the per-command results. */
-    static Translations runFile(String file, List<Cmd> out, Settings settings) throws Exception {
-        System.out.println("== " + file);
+    /** Parses a file and runs both engines on it, with Alloy's default options. */
+    static Comparison compare(String file, Settings settings) {
         CompModule module = CompUtil.parseEverything_fromFile(A4Reporter.NOP, null, file);
         A4Options opt = new A4Options();   // Alloy defaults; solver is SAT4J
-        System.out.println("   A4Options: solver=" + opt.solver.id() + " symmetry=" + opt.symmetry
-                + " skolemDepth=" + opt.skolemDepth + " inferPartialInstance=" + opt.inferPartialInstance
-                + " noOverflow=" + opt.noOverflow);
         List<Cmd> cmds = commands(file, module);
-        out.addAll(cmds);
         Stats std = new Stats();
         Stats inc = new Stats();
         runStandard(cmds, module, opt, std);
@@ -236,7 +198,7 @@ public final class AlloyBatch {
                 c.length = -1;
             }
         }
-        return new Translations(std.translations, inc.translations);
+        return new Comparison(cmds, std.translations, inc.translations);
     }
 
     static List<Cmd> commands(String file, CompModule module) {
@@ -573,13 +535,6 @@ public final class AlloyBatch {
                 + " enc=" + o.intEncoding() + " noOverflow=" + o.noOverflow() + " sharing=" + o.sharing()
                 + " decomposed=" + o.decomposed() + " temporal=" + o.temporal() + " unbounded=" + o.unbounded()
                 + " trace=" + o.minTraceLength() + ".." + o.maxTraceLength();
-    }
-
-    static String sat(Boolean b) { return b == null ? "-" : b ? "SAT" : "UNSAT"; }
-
-    static String shortName(String path) {
-        int i = path.lastIndexOf('/');
-        return i < 0 ? path : path.substring(i + 1);
     }
 
     private AlloyBatch() {}

@@ -3,6 +3,7 @@ package io.github.jun06t.alloytest;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -88,36 +89,41 @@ public final class AlloyTest {
 
     /** Runs the CLI and returns the exit code. */
     static int run(String... args) throws IOException {
+        return run(AlloyBatch.Settings.fromEnv(), System.out, System.err, args);
+    }
+
+    /** Runs the CLI with the given engine settings and output streams (for tests), and returns the exit code. */
+    static int run(AlloyBatch.Settings base, PrintStream out, PrintStream err, String... args) throws IOException {
         // Kodkod logs through slf4j-simple at INFO; keep stderr quiet unless asked otherwise.
         if (System.getProperty("org.slf4j.simpleLogger.defaultLogLevel") == null)
             System.setProperty("org.slf4j.simpleLogger.defaultLogLevel", "warn");
         if (args.length == 1 && ("--version".equals(args[0]) || "version".equals(args[0]))) {
-            System.out.println("alloy-test " + property("version") + " (commit " + property("commit") + ")");
-            System.out.println("Alloy " + alloyVersion() + " (required: " + ALLOY_VERSION + ")");
+            out.println("alloy-test " + property("version") + " (commit " + property("commit") + ")");
+            out.println("Alloy " + alloyVersion() + " (required: " + ALLOY_VERSION + ")");
             return 0;
         }
         String found = alloyVersion();
         if (!ALLOY_VERSION.equals(found)) {
-            System.err.println("alloy-test: needs Alloy " + ALLOY_VERSION + " on the classpath, found " + found
+            err.println("alloy-test: needs Alloy " + ALLOY_VERSION + " on the classpath, found " + found
                     + ". It reads Alloy internals that differ between versions.");
             return 2;
         }
         try {
-            CliOptions options = CliOptions.parse(args);
+            CliOptions options = CliOptions.parse(base, args);
             List<String> files = new ArrayList<>();
             for (String p : options.paths()) files.addAll(alsFiles(Path.of(p)));
             if (files.isEmpty()) throw new CliOptions.UsageException("no .als files under " + options.paths());
             boolean single = options.paths().size() == 1 && Files.isRegularFile(Path.of(options.paths().get(0)));
-            return new AlloyTest(options, single).runAll(files);
+            return new AlloyTest(options, single).runAll(files, out);
         } catch (CliOptions.UsageException e) {
-            if (!e.help()) System.err.println("alloy-test: " + e.getMessage());
-            System.err.println(CliOptions.USAGE);
+            if (!e.help()) err.println("alloy-test: " + e.getMessage());
+            err.println(CliOptions.USAGE);
             return e.help() ? 0 : 2;
         }
     }
 
-    private int runAll(List<String> files) throws IOException {
-        TestReport report = new TestReport(options, System.out);
+    private int runAll(List<String> files, PrintStream out) throws IOException {
+        TestReport report = new TestReport(options, out);
         List<Row> rows = new ArrayList<>();
         long t0 = System.nanoTime();
         for (String file : files) {

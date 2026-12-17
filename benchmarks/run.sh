@@ -4,7 +4,7 @@
 # For every model and engine, Bench runs in its own JVM (same jar, same heap
 # limit, same options) under /usr/bin/time to record the peak RSS. Each Bench
 # process does WARMUP unreported runs and RUNS measured runs (median reported).
-# Correctness is checked separately with AlloyBatch (answers, expect values,
+# Correctness is checked separately with CompareEngines (answers, expect values,
 # trace lengths, decoded instances). Raw output goes to results/raw/.
 #
 # Do not run this while other heavy work runs on the machine: it refuses to start
@@ -65,7 +65,7 @@ bench() {   # bench <label> <args...>; appends one JSON line with peakRssMB
 for m in "${models[@]}"; do
   echo "== $m"
   # Correctness: both engines, compared per command (model checks on).
-  if "${JAVA[@]}" "$PKG.AlloyBatch" "$m" > "$OUT/$(basename "$m" .als).check.txt" 2>&1; then
+  if "${JAVA[@]}" "$PKG.CompareEngines" "$m" > "$OUT/$(basename "$m" .als).check.txt" 2>&1; then
     echo "   correctness: $(tail -1 "$OUT/$(basename "$m" .als).check.txt")"
   else
     echo "   correctness: FAILED, see $OUT/$(basename "$m" .als).check.txt"
@@ -79,8 +79,8 @@ for m in "${models[@]}"; do
 done
 
 # A deliberately wrong expect value must be reported: exactly one FAIL, exit 1.
-if "${JAVA[@]}" "$PKG.AlloyBatch" benchmarks/sanity/expect-mismatch.als > "$OUT/sanity.txt" 2>&1; then
-  echo "sanity: expected a failure but AlloyBatch passed" | tee -a "$OUT/sanity.txt"; exit 1
+if "${JAVA[@]}" "$PKG.CompareEngines" benchmarks/sanity/expect-mismatch.als > "$OUT/sanity.txt" 2>&1; then
+  echo "sanity: expected a failure but CompareEngines passed" | tee -a "$OUT/sanity.txt"; exit 1
 fi
 echo "sanity: $(grep -c ' FAIL$' "$OUT/sanity.txt") FAIL row(s), $(tail -1 "$OUT/sanity.txt")"
 

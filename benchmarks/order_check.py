@@ -3,7 +3,7 @@
 
 For each model, writes variants that differ only in the order of the run/check
 lines: reversed, three seeded shuffles, and every command twice in a row. Then it
-runs AlloyBatch on all variants. AlloyBatch compares each command with standard
+runs CompareEngines on all variants. CompareEngines compares each command with standard
 Alloy and its expect value, so any order effect on the shared CNF shows up as FAIL.
 
 Usage: benchmarks/order_check.py OUT_DIR model.als...
@@ -45,7 +45,7 @@ def main():
             open(p, "w").write(text)
             files.append(p)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    res = subprocess.run([os.path.join(root, "scripts/run-class.sh"), "AlloyBatch", *files],
+    res = subprocess.run([os.path.join(root, "scripts/run-class.sh"), "CompareEngines", *files],
                          capture_output=True, text=True)
     log = os.path.join(out, "order-check.txt")
     open(log, "w").write(res.stdout + res.stderr)

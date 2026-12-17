@@ -1,5 +1,5 @@
 // Copy of domain-010.als with ONE expect value flipped on purpose (the first command).
-// AlloyBatch must report exactly that command as FAIL and exit 1.
+// CompareEngines (and EngineComparisonTest) must report exactly that command as FAIL.
 // An organisation with people, teams, projects and tasks: several sigs, fields
 // and relational facts shared by all commands, so translation is a larger part
 // of each command's cost.
