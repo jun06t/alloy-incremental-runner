@@ -62,7 +62,7 @@ trap 'rm -rf "$OUT"' EXIT
 javac "${EXPORTS[@]}" \
   -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED \
   -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED \
-  -XDcompilePolicy=simple --should-stop=ifError=FLOW \
+  -XDcompilePolicy=simple --should-stop=ifError=FLOW -XDaddTypeAnnotationsToSymbol=true \
   -processorpath "$TOOLS/error_prone_core-$EP_VERSION.jar:$TOOLS/dataflow-errorprone.jar" \
   "-Xplugin:ErrorProne -Xep:DefaultPackage:OFF" \
   --release 17 -Xlint:all,-classfile -Werror \
