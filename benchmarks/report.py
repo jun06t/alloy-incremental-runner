@@ -44,7 +44,7 @@ def main():
 
     print("## Standard Alloy (A) vs shared CNF (B)\n")
     print("Times are medians of the measured runs in one JVM, without parsing (parse time is the same for both).")
-    print("`correct`: commands where B's answer equals A's and its expect value, from AlloyBatch.")
+    print("`correct`: commands where B's answer equals A's and its expect value, from CompareEngines.")
     print("`same answers`: Bench's answer strings of A and B are identical.\n")
     for fam in families:
         print(f"### {fam}\n")
