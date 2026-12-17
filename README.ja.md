@@ -5,7 +5,8 @@
 Alloy の多数の `run`/`check` 命令を、命令ごとに CNF へ変換せず、**1回の CNF 変換**で
 実行する実験です。
 
-> **状態：PoC（概念実証）** まだテストランナーとしては使えません。
+> **状態：PoC（概念実証）** `bin/alloy-test` で `.als` のテストを実行できます。ただし Alloy 6.2.0 の
+> 内部実装に依存しており、このリポジトリのモデルでしか確認していません。
 
 ## 背景
 
@@ -54,7 +55,7 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 | 3 | Alloy の静的モデルを end-to-end で実行 | 合格 |
 | 4 | Alloy 6 の時間モデル（Pardinus） | 合格 |
 | 5 | 生成した公開モデルでのベンチマーク | 合格（正しさ）。変換の比重が大きいモデルで速くなる |
-| 6 | Go/No-Go の判断、CLI | 未着手 |
+| 6 | Go/No-Go の判断、CLI、CI | 条件付き Go：全件正しい。変換の比重が大きいモデルで速くなる |
 
 ここまでの結果：
 
@@ -69,6 +70,9 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
   変換と求解の時間（中央値）は、共有する fact が重いモデルで3.3倍速く（242 → 73 ms）、時間モデルで
   2.5倍速く（377 → 151 ms）なりました。変換がもともと軽いモデルでは0.85〜1.3倍でした。共有した
   CNF の求解が遅くなり、変換を減らした分が相殺されるためです。
+- Step 6：命令の順序を入れ替えたり、同じ命令をくり返したりしても、判定は変わりませんでした
+  （1578命令）。`alloy-test` CLI と、標準の Alloy と比べるテストを CI で実行します。判断は条件付きの
+  Go です。判定はすべて正しく、変換に時間がかかるモデルでだけ速くなります。
 
 各 Step の実行コマンド、方法、分かったことは [docs/results.md](docs/results.md)（英語）にあります。
 
@@ -78,6 +82,22 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 
 ```bash
 scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし、SHA-256 を照合する
+
+bin/alloy-test run fixtures/                       # CNF を共有して実行する（既定）
+bin/alloy-test run fixtures/ --engine baseline     # 標準の Alloy で、命令ごとに変換する
+bin/alloy-test run fixtures/ --json report.json    # 機械可読なレポートも書き出す
+```
+
+命令ごとに1行出力されます。結果は `PASS`、`FAIL`、`ERROR`（答えが得られなかった。UNSAT としては
+扱わない）、`NOEXPECT` のいずれかで、使ったエンジン（`incremental`、`fallback`、`baseline`）も
+表示されます。`FAIL` か `ERROR` が1件でもあれば、終了コードは 1 になります。共有した CNF で扱えない
+命令は標準の Alloy で実行され、`fallback` と表示されます。他のオプション：`--batch-size N`、
+`--no-check-models`、`--verbose`。
+
+PoC の各 Step とテストは次のコマンドで実行できます。
+
+```bash
+scripts/test.sh     # 標準の Alloy と比べるテストをすべて実行する（CI でも実行）
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
@@ -115,9 +135,13 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
   SkolemSlots.java        guard の前に命令ごとに skolem 化する。skolem 関係は命令間で共有する
   Bench.java              Step 5：1ファイルを1つの方式で計測する（JSON 1行）
-benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py
+  AlloyTest.java          Step 6：alloy-test CLI
+bin/alloy-test            CLI の実行用スクリプト（初回にコンパイルする）
+scripts/test.sh           標準の Alloy と比べるテスト。CI で実行する
+benchmarks/               gen.py（モデル生成）、models/、sanity/、run.sh、report.py、order_check.py
 fixtures/static/          expect 付きの静的な Alloy モデル
 fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
+fixtures/errors/          構文エラーを含むファイル（CLI のテスト用）
 docs/results.md           各 Step の結果と分かったこと
 ```
 
@@ -129,7 +153,10 @@ docs/results.md           各 Step の結果と分かったこと
 - **解（インスタンスと trace）** は Kodkod のレベルで確認しています。Alloy 本来の形式ではまだ表示できません。
 - Alloy は `expect 1` の命令で対称性除去を切ります。そのため、`expect 1` の命令は別グループになり、
   再利用できる範囲が狭くなります。
-- CLI と機械可読なレポートはまだありません。
+- **速くなるかはモデルによります。** 1命令の変換が数 ms で終わるモデルでは、共有した CNF の求解に
+  変換を減らした分と同じくらい時間がかかります（ベンチマークで0.85〜1.3倍）。速さを前提にする前に、
+  両方のエンジンで計測してください。
+- 命令ごとのタイムアウトはまだありません。時間モデルの命令は、まだ命令ごとに skolem 化していません。
 
 ## 参考資料
 

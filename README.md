@@ -5,7 +5,8 @@ English | [日本語](README.ja.md)
 An experiment in running many Alloy `run`/`check` commands with **one CNF translation**
 instead of one translation per command.
 
-> **Status: proof of concept.** It is not a usable test runner yet.
+> **Status: proof of concept.** `bin/alloy-test` runs `.als` test files, but it depends on
+> Alloy 6.2.0 internals and has only been tested on the models in this repository.
 
 ## Why
 
@@ -55,7 +56,7 @@ supported (for example greedy commands with a parent) are run with standard Allo
 | 3 | Alloy static models end to end | pass |
 | 4 | Alloy 6 temporal models (Pardinus) | pass |
 | 5 | Benchmarks on generated public models | pass (correctness); faster when translation dominates |
-| 6 | Go/No-Go, CLI | not started |
+| 6 | Go/No-Go, CLI, CI | conditional Go: correct everywhere; faster when translation dominates |
 
 Results so far:
 
@@ -72,6 +73,10 @@ Results so far:
   shared facts (242 → 73 ms) and 2.5x on a temporal model (377 → 151 ms). On a model whose
   translation is already cheap, the result was 0.85–1.3x: solving the shared CNF is slower,
   which cancels the saved translations.
+- Step 6: the answers do not change when commands are reordered or repeated (1578
+  commands). The `alloy-test` CLI and the differential tests run in CI. The verdict is a
+  conditional Go: correct everywhere, faster only when translation takes a large share
+  of the time.
 
 Commands, method and findings for each step are in [docs/results.md](docs/results.md).
 
@@ -81,6 +86,21 @@ Requirements: Java 17 or later (`java`, `javac`), `curl`, and `shasum` or `sha25
 
 ```bash
 scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SHA-256
+
+bin/alloy-test run fixtures/                       # shared CNF (default engine)
+bin/alloy-test run fixtures/ --engine baseline     # standard Alloy, one translation per command
+bin/alloy-test run fixtures/ --json report.json    # also write a machine-readable report
+```
+
+Each command gets one row: `PASS`, `FAIL`, `ERROR` (no answer; never counted as UNSAT) or
+`NOEXPECT`, and the engine used (`incremental`, `fallback` or `baseline`). The exit code is
+1 if any command is `FAIL` or `ERROR`. Commands the shared CNF cannot handle run with
+standard Alloy and are marked `fallback`. Other options: `--batch-size N`, `--no-check-models`, `--verbose`.
+
+The individual PoC steps and the tests:
+
+```bash
+scripts/test.sh     # all differential tests (also run in CI)
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
@@ -118,9 +138,13 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
   SkolemSlots.java        skolemizes each goal before guarding; goals share skolem relations
   Bench.java              Step 5: time one engine on one file (JSON line)
-benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py
+  AlloyTest.java          Step 6: the alloy-test CLI
+bin/alloy-test            CLI wrapper (compiles on first use)
+scripts/test.sh           differential tests, run in CI
+benchmarks/               gen.py (model generator), models/, sanity/, run.sh, report.py, order_check.py
 fixtures/static/          static Alloy models with expect values
 fixtures/temporal/        temporal (Alloy 6) models with expect values
+fixtures/errors/          a file with a syntax error (CLI test)
 docs/results.md           per-step results and findings
 ```
 
@@ -133,7 +157,10 @@ docs/results.md           per-step results and findings
   instance format.
 - Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
   groups, which reduces the reuse.
-- There is no CLI and no machine-readable report yet.
+- **Speed depends on the model.** When each command translates in a few ms, solving the
+  shared CNF costs about as much as the saved translations (0.85–1.3x in the benchmarks).
+  Measure both engines before relying on the speed-up.
+- No per-command timeout yet. Temporal goals are not skolemized per goal yet.
 
 ## References
 
