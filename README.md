@@ -218,8 +218,9 @@ are written in the format of `alloy exec --output`. When the only PATH is one `.
 they go into `DIR` itself, as with `alloy exec`. Otherwise each file gets
 `DIR/<path of the .als without .als>/`. Before writing, `receipt.json` and
 `*-solution-*` files of an earlier run are deleted from that directory; other files are kept.
-The shared CNF does not produce Alloy instances, so solution files are written by solving
-the command again with standard Alloy, which costs one translation per written command.
+A command answered by standard Alloy (engine `standard` or `fallback`) has its solution files
+written from that answer. The shared CNF does not produce Alloy instances, so a command answered
+there is solved again with standard Alloy, which costs one translation per written command.
 `--solutions` chooses which commands get solution files:
 
 | `--solutions` | Solution files for |
@@ -320,8 +321,8 @@ docs/results.md           per-step results and findings
 - **Alloy 6.2.0 only.** Alloy has no public API that returns a command's Kodkod
   formula and bounds. `AlloyFrame` reads six non-public Alloy members by reflection.
   The jar is not modified. Other Alloy versions may need changes.
-- **Instances and traces** are checked at the Kodkod level. Solution files are written by
-  solving the command again with standard Alloy (see "Output directory").
+- **Instances and traces** are checked at the Kodkod level. Solution files of commands answered
+  on the shared CNF are written by solving the command again with standard Alloy (see "Output directory").
 - Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
   groups, which reduces the reuse.
 - **Speed depends on the model.** Sharing helps when translation takes a large share of
