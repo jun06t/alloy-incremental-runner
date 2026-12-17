@@ -33,7 +33,8 @@ import edu.mit.csail.sdg.translator.A4Options;
  * Engines: {@code incremental} (default) shares one CNF per group of commands with
  * identical bounds and options and solves it under SAT4J assumptions; {@code baseline}
  * is standard Alloy. Unsupported commands, and groups whose shared CNF fails, run with
- * standard Alloy ({@code fallback}).
+ * standard Alloy ({@code fallback}). Commands for which sharing would not save time run
+ * with standard Alloy too ({@code standard}; see {@link AlloyBatch}).
  *
  * <p>Results: PASS, FAIL, XFAIL / XPASS (with {@code --known-failures}), ERROR (no answer;
  * never treated as UNSAT), NOEXPECT (no expect value). Exit code 1 on FAIL, XPASS or ERROR,
@@ -189,7 +190,7 @@ public final class AlloyTest {
         else status = knownReason != null ? Status.XFAIL : Status.FAIL;
         // Trace length of the SAT instance, for temporal commands only.
         boolean temporal = base ? temporalModule || c.command.formula.hasTemporal()
-                : c.temporal || (c.engine == AlloyBatch.Engine.FALLBACK && temporalModule);
+                : c.temporal || (c.engine != AlloyBatch.Engine.INCREMENTAL && temporalModule);
         int len = temporal && Boolean.TRUE.equals(answer) && err == null ? (base ? c.baselineLength : c.length) : -1;
         return new Row(file, c.index, c.command.pos == null ? -1 : c.command.pos.y, c.command.check ? "check" : "run",
                 c.command.label, oneLine(c.command.toString()), c.expect(), actual, status,

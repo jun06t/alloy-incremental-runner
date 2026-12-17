@@ -55,6 +55,21 @@ Some commands run with standard Alloy instead, and are reported as `fallback`:
 - commands that are not supported, for example greedy commands with a parent;
 - commands whose shared CNF fails to build or solve, out-of-memory errors included.
 
+Sharing a CNF saves translations, but a solve on the shared CNF can be much slower than in
+standard Alloy, because each goal is reached through its selector. Three rules send commands
+to standard Alloy when sharing would not save time. They are reported as `standard`:
+
+1. A group of one command: there is no translation to share.
+2. The first command of each group is answered by standard Alloy, and its time is
+   measured. If it took less than `--min-shared-ms` (default 100 ms), the whole group runs
+   with standard Alloy: translations are cheap, so sharing saves almost nothing.
+3. A command whose solves on the shared CNF take longer in total than that first command
+   took is answered again by standard Alloy (turn this off with `--no-solve-limit`).
+   It loses at most about the time standard Alloy needs for one command.
+
+The rules choose only which engine answers a command; they never change an answer. With
+`--min-shared-ms 0 --no-solve-limit`, every group of two or more commands shares one CNF.
+
 No command is skipped, and an error is never reported as UNSAT.
 
 ## Status
@@ -114,6 +129,7 @@ Gradle through the wrapper (`./gradlew`), which downloads Gradle on first use.
 scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SHA-256
 
 bin/alloy-test run fixtures/                       # shared CNF (default engine)
+bin/alloy-test run fixtures/ --min-shared-ms 0     # share even the small fixtures (see below)
 bin/alloy-test run fixtures/ --engine baseline     # standard Alloy, one translation per command
 bin/alloy-test run fixtures/ --json report.json    # also write a machine-readable report
 ```
@@ -141,7 +157,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 ...
 
 20 commands in 2 files: 16 passed, 2 failed, 1 xfail, 1 xpass, 0 errors
-(0.21s, engine incremental, 6 translations, 6 shared CNFs, 0 fallback, 0.02s writing solutions)
+(0.25s, engine incremental, 20 translations, 0 shared CNFs, 20 standard, 0 fallback, 0.02s writing solutions)
 ```
 
 | Mark | Result | Meaning |
@@ -155,7 +171,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 
 The exit code is 1 if any command is `FAIL`, `XPASS` or `ERROR`, 2 for usage errors, and 0
 otherwise. `--verbose` prints a table of every command, with the engine used (`incremental`,
-`fallback` or `baseline`). `--json FILE` writes all results. Colors are used only on a
+`standard`, `fallback` or `baseline`). `--json FILE` writes all results. Colors are used only on a
 terminal and not when `NO_COLOR` is set or `--no-color` is given.
 
 ### Known failures
@@ -191,8 +207,9 @@ Differences from `alloy exec` 6.2.0:
 - In `alloy exec` 6.2.0, `-y` has no effect and `-d` sets both the skolem depth and the
   symmetry. `alloy-test` applies `-y` to symmetry and `-d` to skolem depth only.
 
-Runner options: `--engine incremental|baseline`, `--batch-size N`, `--known-failures FILE`,
-`--solutions failed|all|none`, `--json FILE`, `--verbose`, `--no-color`, `--no-check-models`.
+Runner options: `--engine incremental|baseline`, `--batch-size N`, `--min-shared-ms MS`,
+`--no-solve-limit`, `--known-failures FILE`, `--solutions failed|all|none`, `--json FILE`,
+`--verbose`, `--no-color`, `--no-check-models`.
 
 ### Output directory
 
@@ -307,10 +324,13 @@ docs/results.md           per-step results and findings
   solving the command again with standard Alloy (see "Output directory").
 - Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
   groups, which reduces the reuse.
-- **Speed depends on the model.** When each command translates in a few ms, solving the
-  shared CNF costs about as much as the saved translations (0.85–1.3x in the benchmarks).
-  Measure both engines before relying on the speed-up.
-- No per-command timeout yet. Temporal goals are not skolemized per goal yet.
+- **Speed depends on the model.** Sharing helps when translation takes a large share of
+  the time. When standard Alloy answers a command in a few ms, rule 2 runs the group with
+  standard Alloy, so the result is about as fast as standard Alloy. Rule 3 uses wall-clock
+  time, so on a busy machine a command may be answered by the other engine; the answer is
+  the same. Measure both engines before relying on the speed-up.
+- Groups are formed by identical bounds and options, so commands with different `steps`
+  or scopes do not share a CNF. Temporal goals are not skolemized per goal yet.
 
 ## References
 

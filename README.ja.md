@@ -54,6 +54,21 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 - 未対応の命令（親を持つ greedy な命令など）
 - 共有した CNF の作成や求解に失敗した命令（メモリ不足を含む）
 
+CNF を共有すると変換の回数は減りますが、各命令の式をセレクター越しに解くため、標準の Alloy より
+求解が大きく遅くなる命令があります。そこで、共有しても時間が減らない命令は、次の3つのルールで
+標準の Alloy で実行され、結果に `standard` と表示されます。
+
+1. グループに命令が1つしかない場合。共有できる変換がありません。
+2. 各グループの最初の命令は標準の Alloy で解かれ、その時間が測られます。この時間が
+   `--min-shared-ms`（既定は 100 ms）より短ければ、グループ全体が標準の Alloy で実行されます。
+   変換が軽いので、共有しても時間がほとんど減らないためです。
+3. 共有した CNF での求解時間の合計が、その最初の命令にかかった時間を超えた命令は、標準の Alloy で
+   解き直されます（`--no-solve-limit` で止められます）。損になる時間は、標準の Alloy で1命令を
+   解く時間程度までです。
+
+ルールが変えるのは、どちらのエンジンで解くかだけで、答えは変わりません。
+`--min-shared-ms 0 --no-solve-limit` を付けると、命令が2つ以上のグループはすべて CNF を共有します。
+
 実行が省略される命令はなく、エラーが UNSAT として扱われることもありません。
 
 ## 進捗
@@ -110,6 +125,7 @@ java -jar alloy-test-X.Y.Z.jar --version      # 見つかった Alloy のバー�
 scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし、SHA-256 を照合する
 
 bin/alloy-test run fixtures/                       # CNF を共有して実行する（既定）
+bin/alloy-test run fixtures/ --min-shared-ms 0     # 小さな fixture でも CNF を共有する（下記を参照）
 bin/alloy-test run fixtures/ --engine baseline     # 標準の Alloy で、命令ごとに変換する
 bin/alloy-test run fixtures/ --json report.json    # 機械可読なレポートも書き出す
 ```
@@ -137,7 +153,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 ...
 
 20 commands in 2 files: 16 passed, 2 failed, 1 xfail, 1 xpass, 0 errors
-(0.21s, engine incremental, 6 translations, 6 shared CNFs, 0 fallback, 0.02s writing solutions)
+(0.25s, engine incremental, 20 translations, 0 shared CNFs, 20 standard, 0 fallback, 0.02s writing solutions)
 ```
 
 | 記号 | 結果 | 意味 |
@@ -150,7 +166,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 | `?` | `NOEXPECT` | 命令に `expect` がない |
 
 `FAIL`、`XPASS`、`ERROR` が1件でもあれば終了コードは 1、使い方の誤りは 2、それ以外は 0 です。
-`--verbose` を付けると、全命令の表が使ったエンジン（`incremental`、`fallback`、`baseline`）付きで
+`--verbose` を付けると、全命令の表が使ったエンジン（`incremental`、`standard`、`fallback`、`baseline`）付きで
 表示されます。`--json FILE` を付けると、すべての結果が JSON で書き出されます。色は端末に出力するときだけ
 付き、`NO_COLOR` が設定されているときと `--no-color` を付けたときは付きません。
 
@@ -186,8 +202,9 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 - `alloy exec` 6.2.0 では `-y` が効かず、`-d` が skolem の深さと対称性の両方を設定します。
   `alloy-test` では、`-y` は対称性だけ、`-d` は skolem の深さだけを設定します。
 
-ランナーのオプション：`--engine incremental|baseline`、`--batch-size N`、`--known-failures FILE`、
-`--solutions failed|all|none`、`--json FILE`、`--verbose`、`--no-color`、`--no-check-models`。
+ランナーのオプション：`--engine incremental|baseline`、`--batch-size N`、`--min-shared-ms MS`、
+`--no-solve-limit`、`--known-failures FILE`、`--solutions failed|all|none`、`--json FILE`、
+`--verbose`、`--no-color`、`--no-check-models`。
 
 ### 出力ディレクトリ
 
@@ -300,10 +317,12 @@ docs/results.md           各 Step の結果と分かったこと
   命令を解き直して書きます（「出力ディレクトリ」を参照）。
 - Alloy は `expect 1` の命令で対称性除去を切ります。そのため、`expect 1` の命令は別グループになり、
   再利用できる範囲が狭くなります。
-- **速くなるかはモデルによります。** 1命令の変換が数 ms で終わるモデルでは、共有した CNF の求解に
-  変換を減らした分と同じくらい時間がかかります（ベンチマークで0.85〜1.3倍）。速さを前提にする前に、
-  両方のエンジンで計測してください。
-- 命令ごとのタイムアウトはまだありません。時間モデルの命令は、まだ命令ごとに skolem 化していません。
+- **速くなるかはモデルによります。** 変換が実行時間の多くを占めるモデルで速くなります。標準の Alloy が
+  1命令を数 ms で解くモデルでは、ルール 2 でグループが標準の Alloy で実行されるので、標準の Alloy と
+  同じくらいの時間になります。ルール 3 は実時間で判定するので、マシンの負荷によって、命令を解くエンジンが
+  変わることがあります。答えは変わりません。速さを前提にする前に、両方のエンジンで計測してください。
+- グループはバウンドとオプションが同じ命令でまとめるので、`steps` やスコープが違う命令は CNF を
+  共有しません。時間モデルの命令は、まだ命令ごとに skolem 化していません。
 
 ## 参考資料
 

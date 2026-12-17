@@ -39,7 +39,10 @@ public final class Bench {
         int warmup = 2;
         int runs = 5;
         Integer skolemDepth = null;
-        AlloyBatch.Settings settings = AlloyBatch.Settings.fromEnv().withVerbose(false).withCheckModels(false);
+        // Step 5 measures the shared CNF itself, so rules 2 and 3 (standard Alloy when sharing would
+        // not save time) are off: every group of two or more commands shares one CNF.
+        AlloyBatch.Settings settings = AlloyBatch.Settings.fromEnv().withVerbose(false).withCheckModels(false)
+                .withMinSharedMs(0).withSolveLimit(false);
         for (String a : args) {
             if (a.startsWith("--engine=")) engine = a.substring(9);
             else if (a.startsWith("--warmup=")) warmup = Integer.parseInt(a.substring(9));
