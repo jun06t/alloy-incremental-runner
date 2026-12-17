@@ -16,7 +16,7 @@ Answers must match standard Alloy exactly.
 | 0 | Environment: Alloy 6.2.0 jar, pinned hash | done |
 | 1 | SAT4J: SAT → UNSAT → SAT on one solver under assumptions | pass |
 | 2 | Kodkod: translate once, answer several tests via selectors | pass |
-| 3 | Alloy static models end to end | not started |
+| 3 | Alloy static models end to end | pass |
 | 4 | Alloy 6 temporal models (Pardinus) | not started |
 | 5 | Benchmarks on public models | not started |
 | 6 | Go/No-Go, CLI | not started |
@@ -40,6 +40,8 @@ scripts/setup.sh   # downloads the Alloy 6.2.0 jar into .alloy/ and checks its S
 poc/incremental-sat/run.sh SatSmoke       # Step 1
 poc/incremental-sat/run.sh KodkodSmoke    # Step 2
 poc/incremental-sat/run.sh KodkodSmoke --corrupt-mapping   # negative control: must FAIL
+poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als                    # Step 3
+poc/incremental-sat/run.sh StaticBatch --corrupt-mapping fixtures/static/*.als  # must FAIL
 ```
 
 `run.sh` compiles everything under `poc/incremental-sat/src` against the Alloy jar and
@@ -56,14 +58,17 @@ runs the given main class through `scripts/java.sh`.
 ```txt
 scripts/                 setup and java wrapper
 poc/incremental-sat/src  PoC sources (plain javac, no build tool yet)
+fixtures/static/         static Alloy models with expect values
 docs/results.md          per-step results and findings
 ```
 
 ## Not supported yet
 
-- Alloy source files (`.als`): Step 2 works on Kodkod ASTs only.
-- Temporal (`var`, LTL) models.
-- Any CLI, reports or fallback to standard Alloy.
+- Temporal (`var`, LTL) models: they fall back to standard Alloy.
+- Turning SAT instances back into Alloy's own instance output.
+- Alloy versions other than 6.2.0: Step 3 reads non-public Alloy members by reflection
+  (see docs/results.md).
+- A CLI and machine-readable reports.
 
 ## License
 
