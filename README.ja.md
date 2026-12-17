@@ -40,7 +40,8 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 5. 各判定を標準の Alloy と比較します。SAT の場合は、取り出した解が facts と
    その命令の goal を満たすかも確認します。
 
-未対応の命令（時間モデルなど）は、標準の Alloy で実行されます。結果には `fallback` と表示され、
+時間モデルは、Pardinus と同じく trace の長さごとに1回ずつ変換され、その長さの CNF で
+未判定の命令をすべて求解します。未対応の命令（親を持つ greedy な命令など）は、標準の Alloy で実行されます。結果には `fallback` と表示され、
 実行が省略されることはありません。
 
 ## 進捗
@@ -51,7 +52,7 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 | 1 | SAT4J：1つの Solver で assumptions を変え SAT → UNSAT → SAT | 合格 |
 | 2 | Kodkod：1回の変換で、複数のテストを selector で判定 | 合格 |
 | 3 | Alloy の静的モデルを end-to-end で実行 | 合格 |
-| 4 | Alloy 6 の時間モデル（Pardinus） | 作業中 |
+| 4 | Alloy 6 の時間モデル（Pardinus） | 合格 |
 | 5 | 公開モデルでのベンチマーク | 未着手 |
 | 6 | Go/No-Go の判断、CLI | 未着手 |
 
@@ -60,6 +61,9 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 - Step 2：5シナリオ・21テストで、標準の Kodkod と判定が一致しました。変換回数は21回から5回に減りました。
 - Step 3：3つの Alloy ファイル・30命令（SAT 18 / UNSAT 12）で、標準の Alloy と `expect` の値に
   一致しました。変換回数は30回から13回に減りました。
+- Step 4：2つの Alloy ファイル・23の時間モデルの命令で、標準の Alloy、`expect` の値、SAT の解の
+  trace の長さに一致しました。変換回数は60回から26回に減りました。Pardinus は trace の長さごとに
+  変換するため、再利用も長さごとになります。
 - selector と変数の対応を意図的にずらすと、比較が失敗します（終了コード 1）。
 
 各 Step の実行コマンド、方法、分かったことは [docs/results.md](docs/results.md)（英語）にあります。
@@ -73,7 +77,8 @@ scripts/setup.sh    # Alloy 6.2.0 の jar を .alloy/ にダウンロードし�
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als   # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
 ```
 
 実行すると命令ごとの結果が表で表示され、判定が1件でも違えば終了コード 1 で終わります。
@@ -99,8 +104,10 @@ poc/incremental-sat/src/  PoC のソース（javac のみ。ビルドツール�
   CapturingFactory.java   Kodkod に渡す SATFactory。変換回数を数える
   KodkodSmoke.java        Step 2
   AlloyFrame.java         Alloy が命令ごとに作る Kodkod の問題を取り出す
-  AlloyBatch.java        Step 3
+  CountingSat4jFactory.java  Alloy 既定の SAT4J Solver。変換回数を数える（比較用）
+  AlloyBatch.java         Step 3-4：.als を、まとめた実行と標準の実行の両方で実行し比較する
 fixtures/static/          expect 付きの静的な Alloy モデル
+fixtures/temporal/        expect 付きの時間モデル（Alloy 6）
 docs/results.md           各 Step の結果と分かったこと
 ```
 
@@ -109,8 +116,7 @@ docs/results.md           各 Step の結果と分かったこと
 - **Alloy 6.2.0 のみ対応しています。** Alloy には、命令の Kodkod の式と bounds を返す公開 API がありません。
   そのため `AlloyFrame` が、Alloy の非公開メンバー6個をリフレクションで読みます。
   jar は改変していません。他のバージョンの Alloy では修正が必要になる可能性があります。
-- **時間モデル**（`var`、LTL 演算子）は、標準の Alloy で実行されます（Step 4 で対応予定）。
-- **解（インスタンス）** は Kodkod のレベルで確認しています。Alloy 本来の形式ではまだ表示できません。
+- **解（インスタンスと trace）** は Kodkod のレベルで確認しています。Alloy 本来の形式ではまだ表示できません。
 - Alloy は `expect 1` の命令で対称性除去を切ります。そのため、`expect 1` の命令は別グループになり、
   再利用できる範囲が狭くなります。
 - CLI と機械可読なレポートはまだありません。

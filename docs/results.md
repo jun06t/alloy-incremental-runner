@@ -1,6 +1,6 @@
 # Results
 
-Per-step results of the PoC. Timings here are not benchmarks: Steps 0–3 were run at
+Per-step results of the PoC. Timings here are not benchmarks: Steps 0–4 were run at
 low CPU priority (`LOWPRIO=1`) while the machine was busy with other work.
 
 ## Environment
@@ -232,3 +232,85 @@ rotating selectors cannot change the answer.
   Alloy 6.2.0. Each Alloy upgrade has to re-check them, which is a maintenance cost. A small
   public hook in Alloy, such as returning the command's formula and bounds before solving,
   would remove the reflection.
+
+## Step 4: Alloy 6 temporal models — pass
+
+```bash
+F="fixtures/static/*.als fixtures/temporal/*.als"
+poc/incremental-sat/run.sh AlloyBatch $F
+poc/incremental-sat/run.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
+```
+
+### How Pardinus solves a temporal command
+
+`TemporalPardinusSolver` (and its `SolutionIterator`, which Alloy uses with an
+incremental solver such as SAT4J) does not keep one CNF for the whole time
+horizon. `TemporalTranslator.translate()` reduces the LTL formula to a static
+formula over explicit states. Then, for each trace length `L` from
+`minTraceLength` to `maxTraceLength`, the solver runs `expand(L)` to make static
+bounds for a lasso trace of `L` states, translates to CNF, and solves. It stops at the
+first SAT length. `N steps` means `1..N`. `TemporalTranslator`, `expand`,
+`translate`, `TemporalInstance` and the trace length options are all public.
+
+### Method
+
+The Step 3 method is applied to each trace length:
+
+1. Build the selector-guarded formula as in Step 3. Selectors are static (not `var`)
+   relations, so a guard holds in every state of the trace.
+2. Make one `TemporalTranslator` for the guarded formula and, for each `L` from min to
+   max, `expand(L)` and translate once. The calls are made in the same order as Pardinus:
+   `translate()` before the first `expand`, and again after each later `expand`.
+3. On each length's CNF, solve every command that is still open under its assumptions.
+   A command is SAT at the first length where it is SAT. It is UNSAT only if it is
+   UNSAT at every length. The loop ends when no command is open.
+4. For SAT, build a `TemporalInstance` from the decoded instance and check with
+   `Evaluator` that the shared formula and that command's goal hold at state 0. Also
+   compare the trace length with the standard `A4Solution.getTraceLength()`.
+5. The trace length bounds are part of the group key, so only commands with the same
+   `steps` range share CNFs.
+
+Baseline translations are now counted with `CountingSat4jFactory`. This is the same
+solver as Alloy's default `SAT4JRef`, and it counts every CNF it creates.
+`A4Reporter.translate` is called once per command, so it undercounts temporal
+commands. The Step 3 counts are unchanged with the new counter (30 standard / 13 shared).
+
+### Result
+
+| Fixture | Commands | SAT / UNSAT | Standard translations | Shared translations |
+| --- | --- | --- | --- | --- |
+| temporal/flag.als | 7 | 5 / 2 | 12 | 7 |
+| temporal/jobs.als | 16 | 9 / 7 | 48 | 19 |
+| static (all 3, for regression) | 30 | 18 / 12 | 30 | 13 |
+| total | 53 | 32 / 21 | 90 | 39 |
+
+All 53 answers match standard Alloy and every `expect`. For every temporal SAT
+command, the trace length of the shared-CNF instance is the same as standard
+Alloy's (1 to 5 in these fixtures), and the trace satisfies the goal. The fixtures cover:
+`after`, `always`, `eventually`, past operators (`once`, `historically`), lassos
+(`eventually always`), fixed length `2..2 steps`, ranges `3..4` and `1..2`, and the same
+check with 1, 2, 3 and 4 steps (UNSAT, UNSAT, SAT, SAT).
+
+The negative control fails 27 commands, temporal ones included. Rotated selectors
+change the decoded trace and the trace length at which commands become SAT.
+
+### Findings
+
+- **Reuse is per trace length.** Pardinus makes a new CNF for each length, so the
+  shared approach also translates once per length per group, not once per group. A group
+  with range `1..N` costs up to `N` translations, compared with up to `N` per command
+  for standard Alloy. UNSAT commands always pay for every length, and the shared CNF lets
+  them share those translations.
+- **Same symmetry and `steps` split as Step 3.** `expect 1` commands (symmetry off)
+  and other commands form separate groups. Different `steps` ranges form separate groups too.
+- **Trivial translations.** If the guarded formula is constant at some length, it has
+  the same value for every command. TRUE makes all open commands SAT at that length, and
+  FALSE moves on to the next length. Pardinus instead skips trivial lengths while looking
+  for a non-trivial one. The two differ only if a formula is trivially TRUE at a length
+  and not SAT at the next one. That case did not occur here. It is recorded as a
+  known difference that has not been tested.
+- **A4Solution.isTemporal() is true for static models too** in 6.2.0, because Alloy
+  wraps every instance in a `TemporalInstance`. Whether a command is temporal is
+  taken from the Kodkod options instead.
+- **Trace output.** SAT traces are checked as Kodkod `TemporalInstance`s. They are not
+  converted back to Alloy's instance format, the same as in Step 3.

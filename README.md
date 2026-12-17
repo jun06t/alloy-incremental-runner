@@ -41,8 +41,9 @@ facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
 5. Check each answer against standard Alloy. For SAT answers, check that the decoded
    instance satisfies the facts and that command's goal.
 
-Commands that are not supported yet (for example temporal models) are run with
-standard Alloy. They are reported as `fallback` and are never skipped.
+Temporal models are translated once per trace length, as Pardinus does, and every
+command that is still open is solved on each length's CNF. Commands that are not
+supported (for example greedy commands with a parent) are run with standard Alloy. They are reported as `fallback` and are never skipped.
 
 ## Status
 
@@ -52,7 +53,7 @@ standard Alloy. They are reported as `fallback` and are never skipped.
 | 1 | SAT4J: SAT → UNSAT → SAT on one solver under assumptions | pass |
 | 2 | Kodkod: translate once, answer several tests via selectors | pass |
 | 3 | Alloy static models end to end | pass |
-| 4 | Alloy 6 temporal models (Pardinus) | in progress |
+| 4 | Alloy 6 temporal models (Pardinus) | pass |
 | 5 | Benchmarks on public models | not started |
 | 6 | Go/No-Go, CLI | not started |
 
@@ -62,6 +63,9 @@ Results so far (correctness only, not benchmarks):
   They need 5 translations instead of 21.
 - Step 3: 30 commands in 3 Alloy files (18 SAT / 12 UNSAT) match standard Alloy and their
   `expect` values. They need 13 translations instead of 30.
+- Step 4: 23 temporal commands in 2 Alloy files match standard Alloy, `expect`, and the
+  trace length of each SAT instance. They need 26 translations instead of 60. Pardinus
+  translates once per trace length, so the reuse is per length.
 - A negative control that deliberately breaks the selector mapping is detected (exit 1).
 
 Commands, method and findings for each step are in [docs/results.md](docs/results.md).
@@ -75,7 +79,8 @@ scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SH
 
 poc/incremental-sat/run.sh SatSmoke                            # Step 1
 poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
-poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als   # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/static/*.als     # Step 3
+poc/incremental-sat/run.sh AlloyBatch fixtures/temporal/*.als   # Step 4
 ```
 
 Each run prints a table per command and exits with 1 if any answer differs.
@@ -101,8 +106,10 @@ poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
   CapturingFactory.java   SATFactory handed to Kodkod; counts translations
   KodkodSmoke.java        Step 2
   AlloyFrame.java         Kodkod problem that Alloy builds for a command
-  AlloyBatch.java        Step 3
+  CountingSat4jFactory.java  Alloy's default SAT4J solver, counting translations (baseline)
+  AlloyBatch.java         Steps 3-4: run .als files, batched and standard, and compare
 fixtures/static/          static Alloy models with expect values
+fixtures/temporal/        temporal (Alloy 6) models with expect values
 docs/results.md           per-step results and findings
 ```
 
@@ -111,8 +118,7 @@ docs/results.md           per-step results and findings
 - **Alloy 6.2.0 only.** Alloy has no public API that returns a command's Kodkod
   formula and bounds. `AlloyFrame` reads six non-public Alloy members by reflection.
   The jar is not modified. Other Alloy versions may need changes.
-- **Temporal models** (`var`, LTL operators) fall back to standard Alloy (Step 4).
-- **Instances** are checked at the Kodkod level. They are not yet shown in Alloy's own
+- **Instances and traces** are checked at the Kodkod level. They are not yet shown in Alloy's own
   instance format.
 - Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
   groups, which reduces the reuse.
