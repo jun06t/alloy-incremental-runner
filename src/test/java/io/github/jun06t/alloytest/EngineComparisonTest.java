@@ -23,8 +23,12 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class EngineComparisonTest {
 
-    /** Default settings without per-group output. */
-    static final AlloyBatch.Settings DEFAULT = new AlloyBatch.Settings(false, true, 0, false, true, false, false, false);
+    /**
+     * Default settings without per-group output, and with rules 2 and 3 off, so that every group
+     * of two or more commands is answered on its shared CNF (the fixtures translate in a few ms).
+     */
+    static final AlloyBatch.Settings DEFAULT =
+            new AlloyBatch.Settings(false, true, 0, false, true, false, false, false, 0, false, -1);
 
     static Stream<String> fixtures() throws IOException {
         return Stream.concat(alsFiles("fixtures/static"), alsFiles("fixtures/temporal"));
@@ -65,8 +69,74 @@ class EngineComparisonTest {
     void failedSharedCnfFallsBackToStandardAlloy(String file) {
         AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withFailShared(true));
         assertNoFailures(c);
-        assertTrue(c.commands().stream().allMatch(x -> x.engine == AlloyBatch.Engine.FALLBACK),
-                "every command should fall back");
+        assertEquals(0, countEngine(c, AlloyBatch.Engine.INCREMENTAL), "no command should be answered on a shared CNF");
+    }
+
+    /** Rule 1: a group of one command is not shared. */
+    @ParameterizedTest
+    @MethodSource("fixtures")
+    void groupsOfOneRunWithStandardAlloy(String file) {
+        AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withBatchSize(1));
+        assertNoFailures(c);
+        assertEquals(0, countEngine(c, AlloyBatch.Engine.INCREMENTAL));
+    }
+
+    /** Rule 2: when standard Alloy is quicker than the threshold for one command, the group runs with it. */
+    @ParameterizedTest
+    @MethodSource("fixtures")
+    void cheapSharedTranslationRunsWithStandardAlloy(String file) {
+        AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withMinSharedMs(Integer.MAX_VALUE));
+        assertNoFailures(c);
+        assertEquals(0, countEngine(c, AlloyBatch.Engine.INCREMENTAL));
+    }
+
+    /** Rule 3: a command whose solves are over the limit is answered again by standard Alloy. */
+    @ParameterizedTest
+    @MethodSource("fixtures")
+    void solveOverTheLimitRunsWithStandardAlloy(String file) {
+        AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withExpireFromLength(0));
+        assertNoFailures(c);
+        assertEquals(0, countEngine(c, AlloyBatch.Engine.INCREMENTAL));
+    }
+
+    /**
+     * Rule 3 at a later trace length: commands SAT at length 1 keep their shared-CNF answer, the
+     * others are answered by standard Alloy from the shortest length on, with the same answers
+     * and trace lengths.
+     */
+    @Test
+    void solveOverTheLimitAtALaterLengthKeepsAnswersAndLengths() throws IOException {
+        long shared = 0;
+        long standard = 0;
+        for (String file : alsFiles("fixtures/temporal").toList()) {
+            AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withExpireFromLength(2));
+            assertNoFailures(c);
+            shared += countEngine(c, AlloyBatch.Engine.INCREMENTAL);
+            standard += countEngine(c, AlloyBatch.Engine.STANDARD);
+        }
+        assertTrue(shared > 0, "some commands should be SAT at length 1 on the shared CNF");
+        assertTrue(standard > 0, "some commands should go on to length 2 and be handed over");
+    }
+
+    /** Rules 2 and 3 measure the first command of each chunk with standard Alloy; a chunk of two then leaves one. */
+    @ParameterizedTest
+    @MethodSource("fixtures")
+    void measuredChunkOfTwoLeavesOneForStandardAlloy(String file) {
+        AlloyBatch.Comparison c = AlloyBatch.compare(file, DEFAULT.withSolveLimit(true).withBatchSize(2));
+        assertNoFailures(c);
+        assertEquals(0, countEngine(c, AlloyBatch.Engine.INCREMENTAL));
+    }
+
+    /** The default rules (as the CLI runs them) change which engine answers, never the answer. */
+    @ParameterizedTest
+    @MethodSource("fixtures")
+    void defaultRulesKeepTheAnswers(String file) {
+        assertNoFailures(AlloyBatch.compare(file, DEFAULT.withMinSharedMs(AlloyBatch.Settings.MIN_SHARED_MS)
+                .withSolveLimit(true)));
+    }
+
+    static long countEngine(AlloyBatch.Comparison c, AlloyBatch.Engine engine) {
+        return c.commands().stream().filter(x -> x.engine == engine).count();
     }
 
     /** Negative control: with the selector mapping rotated, the comparison must find wrong answers. */

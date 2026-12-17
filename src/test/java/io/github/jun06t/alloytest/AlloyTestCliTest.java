@@ -136,7 +136,9 @@ class AlloyTestCliTest {
         Result r = run(EngineComparisonTest.DEFAULT.withFailShared(true), args("run", "--json", report, FIXTURES));
         assertEquals(0, r.exit(), r.out());
         Map<String, Object> j = json(report);
-        assertEquals(summary(j, "commands"), summary(j, "fallback"));
+        // Groups of one run with standard Alloy by rule 1 (standard); every other command falls back.
+        assertEquals(summary(j, "commands"), summary(j, "fallback") + summary(j, "standard"));
+        assertTrue(summary(j, "fallback") > 0);
         assertEquals(0, summary(j, "fail") + summary(j, "error"));
     }
 
@@ -207,12 +209,38 @@ class AlloyTestCliTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"run --engine nope fixtures", "run -e fixtures/static", "run -s no-such-solver fixtures/static",
-            "run -r x fixtures/static", "run --solutions some fixtures/static", "run", "exec fixtures/static",
+            "run -r x fixtures/static", "run --min-shared-ms -1 fixtures/static", "run --solutions some fixtures/static", "run", "exec fixtures/static",
             "run no-such-dir"})
     void usageErrorsExitWith2(String line) throws IOException {
         Result r = run(line.split(" "));
         assertEquals(2, r.exit(), r.err());
         assertTrue(r.err().contains("usage: alloy-test run"), r.err());
+    }
+
+    /** --min-shared-ms: with a huge threshold every command runs with standard Alloy, with the same results. */
+    @Test
+    void minSharedMsSendsCheapGroupsToStandardAlloy() throws Exception {
+        Path shared = tmp.resolve("shared.json");
+        Path standard = tmp.resolve("standard.json");
+        assertEquals(0, run(args("run", "--json", shared, FIXTURES)).exit());
+        assertEquals(0, run(args("run", "--min-shared-ms", "100000000", "--json", standard, FIXTURES)).exit());
+        Map<String, Object> a = json(shared);
+        Map<String, Object> b = json(standard);
+        assertEquals(answers(a), answers(b));
+        assertEquals(summary(b, "commands"), summary(b, "standard"));
+        assertTrue(summary(a, "standard") < summary(a, "commands"));
+    }
+
+    /** --no-solve-limit with --min-shared-ms 0: only groups of one run with standard Alloy. */
+    @Test
+    void noSolveLimitSharesEveryGroupOfTwoOrMore() throws Exception {
+        Path limited = tmp.resolve("limited.json");
+        Path free = tmp.resolve("free.json");
+        assertEquals(0, run(args("run", "--min-shared-ms", "100", "--json", limited, FIXTURES)).exit());
+        assertEquals(0, run(args("run", "--min-shared-ms", "0", "--no-solve-limit", "--json", free, FIXTURES)).exit());
+        assertEquals(answers(json(limited)), answers(json(free)));
+        Map<String, Object> f = json(free);
+        assertTrue(summary(f, "standard") < summary(f, "commands") / 2, "most commands should be shared");
     }
 
     @Test
