@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;

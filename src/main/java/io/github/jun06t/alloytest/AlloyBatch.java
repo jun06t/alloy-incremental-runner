@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

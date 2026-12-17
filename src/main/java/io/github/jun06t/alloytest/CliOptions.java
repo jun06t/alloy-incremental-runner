@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Path;

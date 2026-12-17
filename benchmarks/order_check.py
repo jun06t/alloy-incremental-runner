@@ -45,7 +45,7 @@ def main():
             open(p, "w").write(text)
             files.append(p)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    res = subprocess.run([os.path.join(root, "poc/incremental-sat/run.sh"), "AlloyBatch", *files],
+    res = subprocess.run([os.path.join(root, "scripts/run-class.sh"), "AlloyBatch", *files],
                          capture_output=True, text=True)
     log = os.path.join(out, "order-check.txt")
     open(log, "w").write(res.stdout + res.stderr)

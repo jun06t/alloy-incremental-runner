@@ -1,3 +1,5 @@
+package io.github.jun06t.alloytest;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
