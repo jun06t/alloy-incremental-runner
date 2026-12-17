@@ -32,7 +32,7 @@ fi
 
 scripts/setup.sh >/dev/null
 mkdir -p "$P/build"
-javac -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
+javac --release 17 -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
 
 models=("$@")
 [[ ${#models[@]} -gt 0 ]] || models=(benchmarks/models/*.als)

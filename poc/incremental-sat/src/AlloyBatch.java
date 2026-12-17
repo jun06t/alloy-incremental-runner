@@ -61,6 +61,8 @@ public final class AlloyBatch {
         int baselineLength = -1;    // trace length of the standard SAT instance (temporal only)
         int length = -1;            // trace length at which the shared CNF found SAT (temporal only)
         boolean temporal;           // Kodkod options of the command are temporal
+        long baselineNs;            // standard Alloy: execute_command time
+        long ns;                    // incremental: time in this command's solves; fallback: execute_command time
 
         Cmd(String file, int index, Command command) {
             this.file = file;
@@ -187,6 +189,7 @@ public final class AlloyBatch {
         A4Options baseOpt = opt.dup();
         baseOpt.solver = counter;
         for (Cmd c : cmds) {
+            long c0 = System.nanoTime();
             try {
                 A4Solution s = TranslateAlloyToKodkod.execute_command(A4Reporter.NOP, module.getAllReachableSigs(), c.command, baseOpt);
                 c.baseline = s.satisfiable();
@@ -194,6 +197,7 @@ public final class AlloyBatch {
             } catch (Exception e) {
                 c.error = "baseline: " + e;
             }
+            c.baselineNs = System.nanoTime() - c0;
         }
         st.totalNs += System.nanoTime() - t0;
         st.translations += counter.translations();
@@ -243,8 +247,21 @@ public final class AlloyBatch {
         for (List<Cmd> group : groups.values()) {
             int size = batchSize > 0 ? batchSize : group.size();
             for (int from = 0; from < group.size(); from += size) {
-                runGroup("group " + (g++), group.subList(from, Math.min(group.size(), from + size)), sigs, facts, opt, quiet, st);
-                st.groups++;
+                List<Cmd> chunk = group.subList(from, Math.min(group.size(), from + size));
+                try {
+                    runGroup("group " + (g++), chunk, sigs, facts, opt, quiet, st);
+                    st.groups++;
+                } catch (Exception | OutOfMemoryError e) {
+                    // Never guess an answer: the whole chunk is run with standard Alloy instead.
+                    for (Cmd c : chunk) {
+                        c.unsupported = "shared CNF failed: " + e;
+                        c.incremental = null;
+                        c.length = -1;
+                        c.modelOk = true;
+                        c.error = null;
+                        c.ns = 0;
+                    }
+                }
             }
         }
 
@@ -253,19 +270,24 @@ public final class AlloyBatch {
         for (Cmd c : cmds) if (c.unsupported != null) rest.add(c);
         if (!rest.isEmpty()) {
             CountingSat4jFactory counter = new CountingSat4jFactory();
+            boolean temporalModule = isTemporal(module);
             A4Options fbOpt = opt.dup();
             fbOpt.solver = counter;
             for (Cmd c : rest) {
                 c.engine = "fallback";
                 st.fallback++;
+                long c0 = System.nanoTime();
                 try {
                     A4Solution s = TranslateAlloyToKodkod.execute_command(quiet, sigs, c.command, fbOpt);
                     c.incremental = s.satisfiable();
                     if (c.incremental) c.length = s.getTraceLength();
-                    c.temporal = s.isTemporal() && c.length > 1;   // best effort; only used for display
+                    // A4Solution.isTemporal() fails on UNSAT results (and is true for static
+                    // models), so temporality comes from the module's declarations.
+                    c.temporal = temporalModule || c.command.formula.hasTemporal();
                 } catch (Exception e) {
                     c.error = "fallback: " + e;
                 }
+                c.ns = System.nanoTime() - c0;
             }
             st.translations += counter.translations();
             st.solveNs += counter.solveNs();
@@ -276,6 +298,8 @@ public final class AlloyBatch {
 
     /** Runs one group: one CNF translation (one per trace length if temporal). Returns the number of translations. */
     static void runGroup(String name, List<Cmd> group, Iterable<Sig> sigs, Expr facts, A4Options opt, A4Reporter rep, Stats st) throws Exception {
+        if ("1".equals(System.getenv("ALLOY_TEST_FAIL_SHARED")))   // test hook: exercise the fallback path
+            throw new IllegalStateException("ALLOY_TEST_FAIL_SHARED is set");
         long p0 = System.nanoTime();
         Cmd first = group.get(0);
         AlloyFrame frame = new AlloyFrame(rep, opt, sigs, first.command, facts);
@@ -380,6 +404,7 @@ public final class AlloyBatch {
                     long s0 = System.nanoTime();
                     boolean sat = cnf.solve(assumptions);
                     st.solveNs += System.nanoTime() - s0;
+                    c.ns += System.nanoTime() - s0;
                     if (System.getenv("DEBUG_SOLVE") != null)
                         System.out.printf("      solve #%d %s len=%d %s %.1fms%n", c.index, c.command.label, len,
                                 sat ? "SAT" : "UNSAT", (System.nanoTime() - s0) / 1e6);
@@ -412,6 +437,15 @@ public final class AlloyBatch {
         // UNSAT only when UNSAT at every length.
         for (int i : open) group.get(i).incremental = false;
         st.translations += factory.translations();
+    }
+
+    /** True if the module declares a var sig or var field (Alloy 6). */
+    static boolean isTemporal(CompModule module) {
+        for (Sig s : module.getAllReachableSigs()) {
+            if (s.isVariable != null) return true;
+            for (Sig.Field f : s.getFields()) if (f.isVariable != null) return true;
+        }
+        return false;
     }
 
     /** Why a command cannot be batched yet, or null. */

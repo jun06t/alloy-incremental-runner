@@ -430,3 +430,90 @@ consistent difference. It is dominated by the JVM and Alloy, not by the CNF.
 - **What these numbers do not cover:** JVM start-up (B and A share it in a batch run),
   decoding instances into Alloy's format, models with large scopes or many sigs, and other
   SAT solvers (MiniSat, Glucose, etc.). Only SAT4J was measured.
+
+## Step 6: Go/No-Go and CLI — conditional Go
+
+### Additional checks
+
+- **Order and repetition.** `benchmarks/order_check.py` writes variants of each model
+  in which only the `run`/`check` lines move: reversed, three seeded shuffles, and every
+  command twice in a row. On all fixtures and the 20- and 50-command benchmark models,
+  55 files and 1578 commands match standard Alloy and `expect`.
+- **Why the shared CNF solves slower (static family).** A new SAT4J instance per command,
+  loaded with the same captured clauses, was slower in every family (solve time with 100
+  commands: static 146 → 340 ms, domain 40 → 118 ms, temporal 51 → 227 ms). The learnt
+  clauses kept between solves help, so they are not the cause. The cause is the larger
+  shared CNF itself (the guards of all commands). This experiment was not kept in the code.
+- **Fallback.** A test hook (`ALLOY_TEST_FAIL_SHARED=1`) makes every shared CNF fail. All
+  53 fixture commands then run with standard Alloy and still pass. This found a bug on the
+  fallback path: `A4Solution.isTemporal()` throws on UNSAT results, which turned those
+  commands into ERROR (never into UNSAT). Fixed.
+
+### Go criteria
+
+| Criterion (from the plan) | Result |
+| --- | --- |
+| Same SAT/UNSAT as standard Alloy on every static and temporal target | Met: 53 fixture commands, 555 benchmark commands, 1578 order variants |
+| Answers do not depend on the order or repetition of commands | Met |
+| Fewer translations per same-scope group, and shorter elapsed time without caching | Translations: met everywhere. Time: met for `domain` (1.5–3.3x) and `temporal` (1.6–2.5x), not met for the cheap `static` graph at 10, 20 and 100 commands (0.85–0.95x) |
+| Instances keep their original meaning, or the gap is stated | Instances and traces satisfy the original formulas (Kodkod `Evaluator`). They are not converted to Alloy's instance format, as stated in the README |
+| Memory within limits | Met: peak RSS 140–450 MB for both engines, `-Xmx4g` |
+| Target: 2x or more at 20–50 commands (provisional) | `domain`: 2.6x and 3.2x. `temporal`: 1.6x and 1.7x. `static`: 1.0x and 1.3x |
+
+### Decision: conditional Go
+
+- **Correctness is Go.** No mismatch was found in any configuration. Errors and
+  unsupported commands fall back to standard Alloy, and every case of this is shown.
+- **Speed is Go only where translation is a large share of the time.** That holds when
+  shared facts are heavy (`domain`) or the time horizon is long (`temporal`). When
+  translation takes a few ms per command, solving the shared CNF costs about as much as
+  the saved translations, and the result can be slightly slower.
+- **So the CLI offers both engines.** `--engine incremental` is the default, and
+  `--engine baseline` is standard Alloy. Before relying on the speed-up for a test
+  suite, measure it with `benchmarks/run.sh` or by timing both engines.
+- **Open before a wider rollout:**
+  - larger public models (for example from the Alloy distribution);
+  - skolemization of temporal goals;
+  - choosing the engine per group automatically;
+  - converting instances to Alloy's format;
+  - a per-command timeout.
+
+### CLI
+
+```bash
+bin/alloy-test run fixtures/ --engine incremental --json results/raw/report.json
+bin/alloy-test run fixtures/ --engine baseline
+```
+
+- Reads existing `.als` files without changes. Directories are searched recursively.
+- Groups only commands whose Kodkod bounds and options are identical. This covers the
+  scope (`exactly` included), `steps`, bitwidth, symmetry and solver settings. The groups
+  are formed within one file. `--batch-size N` limits the commands per CNF.
+- One row per command:
+  - file, label, `expect`, actual answer
+  - result: `PASS`, `FAIL`, `ERROR` or `NOEXPECT`
+  - engine: `incremental`, `fallback` or `baseline`, with the fallback reason or the error
+  - trace length and time
+  - A parse error is one `ERROR` row for the file. No command is left out.
+- Exit code: 1 on any `FAIL` or `ERROR`, 2 on usage errors, otherwise 0.
+- `--json FILE` writes the same rows, plus a summary with translations, groups, translate,
+  solve and total time.
+- Each command's time is its own work: `execute_command` for baseline and fallback, its
+  solves for incremental. The shared translation time is in the summary only.
+
+### Automated tests
+
+`scripts/test.sh` runs the following, and CI runs it on Java 17
+(`.github/workflows/test.yml`):
+
+- the Step 1–2 smoke tests;
+- `AlloyBatch` on all fixtures and three benchmark models, with whole groups, with batch
+  size 2, and with forced fallback;
+- both negative controls (`--corrupt-mapping`), which must fail;
+- the order check;
+- CLI tests:
+  - the two engines must give identical rows;
+  - a flipped `expect` must be exactly one `FAIL`;
+  - a parse error must be `ERROR`;
+  - forced fallback must still pass;
+  - usage errors must exit 2.

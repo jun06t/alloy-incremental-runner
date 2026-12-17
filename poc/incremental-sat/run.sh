@@ -6,5 +6,5 @@ P="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$P/../.." && pwd)"
 JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
 mkdir -p "$P/build"
-javac -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
+javac --release 17 -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
 exec "$ROOT/scripts/java.sh" -Dorg.slf4j.simpleLogger.defaultLogLevel=warn -cp "$JAR:$P/build" "$@"
