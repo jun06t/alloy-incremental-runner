@@ -1,6 +1,6 @@
 # Results
 
-Per-step results of the PoC. Timings here are not benchmarks: Steps 0–2 were run at
+Per-step results of the PoC. Timings here are not benchmarks: Steps 0–3 were run at
 low CPU priority (`LOWPRIO=1`) while the machine was busy with other work.
 
 ## Environment
@@ -127,3 +127,106 @@ so the comparison does detect a wrong mapping.
 - `check` negates the assertion. Facts and the negation must be included once and only once.
 - Whether Alloy-level formula optimizations (skolemization, top-level predicate
   bounds tightening) differ per command.
+
+## Step 3: Alloy static models end to end — pass
+
+```bash
+F="fixtures/static/owner.als fixtures/static/graph.als fixtures/static/misc.als"
+poc/incremental-sat/run.sh StaticBatch $F
+poc/incremental-sat/run.sh StaticBatch --corrupt-mapping $F   # must FAIL (exit 1)
+DEBUG_GROUPS=1 poc/incremental-sat/run.sh StaticBatch $F      # print group keys
+```
+
+### Route taken: B (selectors injected at the Kodkod level)
+
+Route A (a temporary Alloy model with selector sigs) was not used, for two reasons:
+
+- A selector needs a relation with exactly one candidate tuple. In Alloy that needs
+  a new `one sig`, which adds an atom and changes `univ`.
+- More importantly, the selector's SAT variable number can only be read from Kodkod's
+  `Translation`. Alloy runs that translation internally and does not return it. A CNF
+  without the variable mapping is not usable, and guessing numbers is not allowed.
+
+Alloy 6.2.0 also has no public API that returns a command's Kodkod formula and bounds
+(`A4Solution` keeps them in private or package-private members, and
+`TranslateAlloyToKodkod.execute_command` goes straight from translation to solving).
+`AlloyFrame` therefore repeats `execute_command` and `A4Solution.solve` up to the
+solver call, using reflection for these members (no change to the jar, no fork):
+
+| Member | Visibility | Used for |
+| --- | --- | --- |
+| `TranslateAlloyToKodkod(A4Reporter, A4Options, Iterable<Sig>, Command)` | private ctor | scopes and bounds (`ScopeComputer`, `BoundsComputer`) |
+| `TranslateAlloyToKodkod.makeFacts(Expr)` | private | sig/field facts plus module facts |
+| `TranslateAlloyToKodkod.cform(Expr)` | private | translate each command goal in the shared frame |
+| `TranslateAlloyToKodkod.frame` | private field | the `A4Solution` being built |
+| `A4Solution.formulas`, `A4Solution.solver` | private fields | fact formulas, Pardinus options |
+| `A4Solution.getBounds()` | package-private | `PardinusBounds` |
+
+The public `Simplifier` is applied to the shared formulas, and `r = r` is added for every
+relation, as `A4Solution.solve` does.
+
+### Method
+
+1. Parse with `CompUtil.parseEverything_fromFile` and list the commands with `getAllCommands`.
+2. Baseline: `TranslateAlloyToKodkod.execute_command` per command, with default
+   `A4Options` (SAT4J, symmetry 20, skolemDepth 0, inferPartialInstance on).
+3. Separate each command's goal from the module facts. `CompModule.resolveCommand`
+   builds the formula as `globalFacts.and(goal)`, where the goal is the predicate body,
+   or the negated assertion for `check`. `and` flattens both sides into one
+   `ExprList AND` with the facts first. The goal is what remains after the leading conjuncts
+   that are `isSame` as the module facts' conjuncts. If the formula has any other shape,
+   the command falls back to standard Alloy, so a wrong split cannot happen silently.
+4. Group commands whose frames have identical bounds (universe, every relation's
+   lower/upper bounds by name, int bounds) and identical Kodkod options.
+5. Per group: build one frame, translate every goal in it with `cform`, and guard
+   goal i with selector `$sel_i` (upper bound = first atom of the universe). Then translate
+   once with `CapturingFactory` and answer each command by assumptions, as in Step 2.
+6. For SAT answers, decode the instance with `Translation.interpret()`. Check with
+   `Evaluator` that it satisfies the shared formula (facts) and that command's goal, and that
+   only its selector is set.
+7. Unsupported commands (greedy commands with a parent, growable sigs, temporal formulas,
+   or a goal that cannot be split) fall back to standard Alloy. They are marked `fallback`
+   and never skipped. With the Step 4 example model (`var` field, `after`), both
+   commands were detected as temporal and fell back, and both answers were correct.
+
+### Result
+
+| Fixture | Commands | SAT / UNSAT | Standard translations | Shared translations | Fallback |
+| --- | --- | --- | --- | --- | --- |
+| owner.als | 7 | 4 / 3 | 7 | 2 | 0 |
+| graph.als | 14 | 8 / 6 | 14 | 4 | 0 |
+| misc.als | 9 | 6 / 3 | 9 | 7 | 0 |
+| total | 30 | 18 / 12 | 30 | 13 | 0 |
+
+All 30 answers match standard Alloy and every `expect`. Every SAT instance satisfies
+its command's goal under the facts. The standard Alloy 6.2.0 CLI (`exec`) gave the same
+answers for all three fixtures. Note that the CLI loads a native solver, while the
+Java API baseline uses SAT4J.
+
+The negative control (selector mapping rotated) gives 16 failures and exits 1. The
+only commands that still pass are ones whose groups are all UNSAT, where
+rotating selectors cannot change the answer.
+
+### Findings
+
+- **`expect 1` turns symmetry breaking off.** `A4Solution`'s constructor sets
+  `symmetry = (expected == 1 ? 0 : opt.symmetry)`. Commands with the same scope therefore
+  split into two groups: `expect 1` (symmetry 0) and the rest (symmetry 20). That is why
+  owner.als needs 2 translations, and graph.als needs 4 instead of 2. The grouping follows
+  the plan's rule: only commands with identical solver and translation settings are batched.
+  Symmetry breaking does not change SAT/UNSAT. Using one setting for a
+  whole group would merge these groups, but the instances shown for `expect 1` commands
+  would then differ from standard Alloy. This decision is left for later (Step 5/6).
+- **`check` already includes its negation.** `Command.formula` for `check` is
+  `facts && !assertion`, so the goal is used as is. There is no double negation, and the facts
+  are added once at the top level.
+- **Grouping cost.** Grouping builds a frame (scopes and bounds, no CNF) for every
+  command. This cost must be included in the Step 5 measurements.
+- **Selectors and symmetry.** As in Step 2, selectors use atom 0. In these fixtures
+  atom 0 is a sig atom (for example `Node$0`). Results matched with symmetry breaking active.
+- **Counterexample output.** Instances are checked at the Kodkod level. They are not
+  converted back to an `A4Solution` (Alloy's own instance and XML output) yet.
+- **Dependence on internals.** The approach depends on six non-public members of
+  Alloy 6.2.0. Each Alloy upgrade has to re-check them, which is a maintenance cost. A small
+  public hook in Alloy, such as returning the command's formula and bounds before solving,
+  would remove the reflection.

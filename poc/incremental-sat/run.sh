@@ -7,4 +7,4 @@ ROOT="$(cd "$P/../.." && pwd)"
 JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
 mkdir -p "$P/build"
 javac -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
-exec "$ROOT/scripts/java.sh" -cp "$JAR:$P/build" "$@"
+exec "$ROOT/scripts/java.sh" -Dorg.slf4j.simpleLogger.defaultLogLevel=warn -cp "$JAR:$P/build" "$@"
