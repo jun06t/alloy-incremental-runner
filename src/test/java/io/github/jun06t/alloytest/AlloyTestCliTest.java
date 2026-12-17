@@ -199,6 +199,56 @@ class AlloyTestCliTest {
         assertTrue(Files.exists(out.resolve("keep.txt")));
     }
 
+    /**
+     * Solution files written from the solution standard Alloy found while answering a command
+     * (engine standard) equal those of a command solved again after the shared CNF answered it.
+     * -r 3 also checks the next solutions and traces.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"text", "xml", "json"})
+    void solutionsOfStandardAnswersEqualSolvedAgain(String type) throws Exception {
+        Path reused = tmp.resolve("reused");
+        Path again = tmp.resolve("again");
+        Path report = tmp.resolve("r.json");
+        String[] common = args("run", "--solutions", "all", "-r", "3", "-t", type, FIXTURES, LIBRARY);
+        run(args(common, "--min-shared-ms", Integer.MAX_VALUE, "-o", reused.toString(), "--json", report.toString()));
+        assertEquals(0, summary(json(report), "groups"));
+        run(args(common, "-o", again.toString(), "--json", report.toString()));
+        assertTrue(summary(json(report), "groups") > 0);
+
+        Map<String, String> a = solutionFiles(reused);
+        assertTrue(a.size() > 10, a.keySet().toString());
+        assertEquals(a, solutionFiles(again));
+    }
+
+    /**
+     * jobs.als has four commands labelled NothingEverDone, with 4, 2, 3 and 1 steps. As with alloy exec,
+     * the solution file is that of the last SAT command in the file (3 steps). With the probe (rule 2),
+     * standard Alloy answers the 4-step command first and the shared CNF the 3-step one, so writing
+     * as soon as standard Alloy answers would leave the 4-step solution. The xml type names the command.
+     */
+    @Test
+    void sharedLabelKeepsTheSolutionOfTheLastCommand() throws Exception {
+        Path out = tmp.resolve("jobs");
+        run(EngineComparisonTest.DEFAULT.withMinSharedMs(1), "run", "--solutions", "all", "-t", "xml",
+                "-o", out.toString(), "fixtures/temporal/jobs.als");
+        String xml = Files.readString(out.resolve("NothingEverDone-solution-0.xml"));
+        assertTrue(xml.contains("but 3 steps") && !xml.contains("but 4 steps"), xml);
+    }
+
+    /** Fields of JSON solution files that change on every run (as in scripts/compare_exec_output.py). */
+    static final String VOLATILE = "(\"(?:duration|localtime|utctime|timezone|timestamp)\"):(?:\"[^\"]*\"|[0-9]+)";
+
+    /** Relative path to content of every solution file under dir, without the fields that change on every run. */
+    static Map<String, String> solutionFiles(Path dir) throws IOException {
+        Map<String, String> files = new java.util.TreeMap<>();
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.filter(p -> p.getFileName().toString().contains("-solution-")).toList())
+                files.put(dir.relativize(p).toString(), Files.readString(p).replaceAll(VOLATILE, "$1:0"));
+        }
+        return files;
+    }
+
     /** One .als file: receipt.json goes into DIR itself, as with alloy exec. */
     @Test
     void outputForOneFileGoesIntoDir() throws Exception {

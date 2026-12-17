@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import edu.mit.csail.sdg.alloy4.A4Reporter;
 import edu.mit.csail.sdg.ast.Command;
@@ -168,6 +169,7 @@ public final class AlloyBatch {
         Boolean incremental;    // answer from the shared CNF (or fallback)
         Engine engine = Engine.INCREMENTAL;
         boolean answered;       // already answered by standard Alloy (the measured first command of a group)
+        Consumer<A4Solution> onSat; // set by the caller: gets a SAT solution of standard Alloy (not timed in ns)
         boolean modelOk = true;
         String error;
         int baselineLength = -1;    // trace length of the standard SAT instance (temporal only)
@@ -281,14 +283,17 @@ public final class AlloyBatch {
         if (isSat4j(opt)) baseOpt.solver = counter;   // other solvers run as chosen, without counting
         for (Cmd c : cmds) {
             long c0 = System.nanoTime();
+            A4Solution sat = null;
             try {
-                A4Solution s = TranslateAlloyToKodkod.execute_command(A4Reporter.NOP, module.getAllReachableSigs(), c.command, baseOpt);
+                A4Solution s = TranslateAlloyToKodkod.execute_commandFromBook(A4Reporter.NOP, module.getAllReachableSigs(), c.command, baseOpt);
                 c.baseline = s.satisfiable();
                 if (c.baseline) c.baselineLength = s.getTraceLength();
+                if (c.baseline) sat = s;
             } catch (Exception e) {
                 c.error = "baseline: " + e;
             }
             c.baselineNs = System.nanoTime() - c0;
+            if (sat != null && c.onSat != null) c.onSat.accept(sat);
         }
         st.totalNs += System.nanoTime() - t0;
         st.translations += counter.translations();
@@ -402,10 +407,12 @@ public final class AlloyBatch {
         else st.fallback++;
         c.answered = true;
         long c0 = System.nanoTime();
+        A4Solution sat = null;
         try {
-            A4Solution s = TranslateAlloyToKodkod.execute_command(A4Reporter.NOP, sigs, c.command, stdOpt);
+            A4Solution s = TranslateAlloyToKodkod.execute_commandFromBook(A4Reporter.NOP, sigs, c.command, stdOpt);
             c.incremental = s.satisfiable();
             if (c.incremental) c.length = s.getTraceLength();
+            if (c.incremental) sat = s;
             // A4Solution.isTemporal() fails on UNSAT results (and is true for static
             // models), so temporality comes from the module's declarations.
             c.temporal = temporalModule || c.command.formula.hasTemporal();
@@ -413,6 +420,7 @@ public final class AlloyBatch {
             c.error = (c.chosenStandard ? "standard: " : "fallback: ") + e;
         }
         c.ns += System.nanoTime() - c0;
+        if (sat != null && c.onSat != null) c.onSat.accept(sat);
     }
 
     /**

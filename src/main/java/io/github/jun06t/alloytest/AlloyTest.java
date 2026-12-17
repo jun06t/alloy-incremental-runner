@@ -7,6 +7,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -21,6 +22,7 @@ import edu.mit.csail.sdg.alloy4.Version;
 import edu.mit.csail.sdg.parser.CompModule;
 import edu.mit.csail.sdg.parser.CompUtil;
 import edu.mit.csail.sdg.translator.A4Options;
+import edu.mit.csail.sdg.translator.A4Solution;
 
 /**
  * Test runner CLI: runs the run/check commands of .als files, compares each answer with
@@ -41,9 +43,10 @@ import edu.mit.csail.sdg.translator.A4Options;
  * 2 on usage errors, else 0.
  *
  * <p>Alloy options use the names of {@code alloy exec}. With {@code --output DIR},
- * receipt.json and solution files are written in the format of {@code alloy exec --output};
- * solution files are written by solving the command again with standard Alloy, by default
- * only for SAT commands that are FAIL, XFAIL or XPASS. See {@link CliOptions} and
+ * receipt.json and solution files are written in the format of {@code alloy exec --output},
+ * by default only for SAT commands that are FAIL, XFAIL or XPASS. A command answered by
+ * standard Alloy has its solution files written from that solution; one answered on the
+ * shared CNF is solved again with standard Alloy. See {@link CliOptions} and
  * {@link TestReport}.
  */
 public final class AlloyTest {
@@ -158,6 +161,25 @@ public final class AlloyTest {
         boolean temporalModule = AlloyBatch.isTemporal(module);
         boolean base = options.engine() == AlloyBatch.Engine.BASELINE;
         A4Options opt = options.alloy().dup();
+        Output output = null;
+        if (options.output() != null) {
+            File dir = outputDir(file);
+            try {
+                clearOutput(dir.toPath());
+                output = new Output(dir, new SolutionFiles(options.type()));
+            } catch (Exception e) {   // reflection and I/O errors: the file gets an ERROR row
+                rows.add(fileError(file, "writing " + dir + ": " + oneLine(e.toString())));
+            }
+        }
+        if (output != null) {
+            // Commands that share a label write the same file names; alloy exec keeps the last one
+            // in the file, so those are written in file order by writeOutput.
+            Map<String, Long> perLabel = cmds.stream().collect(Collectors.groupingBy(c -> c.command.label, Collectors.counting()));
+            Output o = output;
+            for (AlloyBatch.Cmd c : cmds)
+                if (perLabel.get(c.command.label) == 1 && wantsSolutionIfSat(c, knownHere.containsKey(c.command.label)))
+                    c.onSat = s -> o.writeNow(module, c, s);
+        }
         try {
             if (base) AlloyBatch.runStandard(cmds, module, opt, stats);
             else AlloyBatch.runIncremental(cmds, module, opt, stats, options.settings());
@@ -173,7 +195,7 @@ public final class AlloyTest {
             if (!labels.contains(label))
                 rows.add(fileError(file, "known-failures lists '" + label + "', which is not a command in this file"));
 
-        if (options.output() != null) writeOutput(file, module, cmds, rows, opt);
+        if (output != null) writeOutput(file, module, cmds, rows, opt, output);
         return rows;
     }
 
@@ -210,6 +232,42 @@ public final class AlloyTest {
         return c -> g.matches(c.command.label);
     }
 
+    /** True if --solutions asks for the solution files of this command when it is SAT (as {@link #wantsSolution}). */
+    private boolean wantsSolutionIfSat(AlloyBatch.Cmd c, boolean known) {
+        return switch (options.solutions()) {
+            case ALL -> true;
+            case NONE -> false;
+            // a SAT answer is FAIL or XFAIL for expect 0, XPASS for expect 1 with a known failure
+            case FAILED -> c.command.expects == 0 || (c.command.expects == 1 && known);
+        };
+    }
+
+    /**
+     * The output directory of one file and the solution files already written from the
+     * solutions standard Alloy found while answering commands, so those commands are not
+     * solved again and their translations are not kept until the end of the file.
+     */
+    private final class Output {
+        final File dir;
+        final SolutionFiles writer;
+        final Map<Integer, SolutionFiles.Written> written = new HashMap<>();
+
+        Output(File dir, SolutionFiles writer) {
+            this.dir = dir;
+            this.writer = writer;
+        }
+
+        void writeNow(CompModule module, AlloyBatch.Cmd c, A4Solution s) {
+            long s0 = System.nanoTime();
+            try {
+                written.put(c.index, writer.write(module, c.command, s, dir, options.repeat()));
+            } catch (Exception e) {   // Alloy and I/O errors: writeOutput solves the command again and reports them
+                written.remove(c.index);
+            }
+            solutionNs += System.nanoTime() - s0;
+        }
+    }
+
     /** True if --solutions asks for the solution files of this row. */
     private boolean wantsSolution(Row r) {
         if (!"SAT".equals(r.actual())) return false;
@@ -221,14 +279,15 @@ public final class AlloyTest {
     }
 
     /**
-     * receipt.json and the solution files (solved again with standard Alloy, written as
-     * {@code alloy exec} writes them) of one file.
+     * receipt.json and the solution files (written as {@code alloy exec} writes them) of one
+     * file. Commands without solution files from {@link Output#writeNow} are solved again
+     * with standard Alloy.
      */
-    private void writeOutput(String file, CompModule module, List<AlloyBatch.Cmd> cmds, List<Row> rows, A4Options opt) {
-        File dir = outputDir(file);
+    private void writeOutput(String file, CompModule module, List<AlloyBatch.Cmd> cmds, List<Row> rows, A4Options opt,
+                             Output output) {
+        File dir = output.dir;
         try {
-            clearOutput(dir.toPath());
-            SolutionFiles writer = new SolutionFiles(options.type());
+            SolutionFiles writer = output.writer;
             List<SolutionFiles.CommandResult> results = new ArrayList<>();
             for (AlloyBatch.Cmd c : cmds) {
                 int i = indexOfRow(rows, c.index);
@@ -236,7 +295,8 @@ public final class AlloyTest {
                 SolutionFiles.Written written = null;
                 if (wantsSolution(r)) {
                     long s0 = System.nanoTime();
-                    written = writer.write(module, c.command, opt, dir, options.repeat());
+                    written = output.written.containsKey(c.index) ? output.written.get(c.index)
+                            : writer.write(module, c.command, opt, dir, options.repeat());
                     solutionNs += System.nanoTime() - s0;
                     r = written == null
                             ? r.withStatus(Status.ERROR, "standard Alloy found UNSAT when writing the solution, but "
