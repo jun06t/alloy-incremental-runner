@@ -1,15 +1,50 @@
 # alloy-incremental-runner
 
+English | [日本語](README.ja.md)
+
 An experiment in running many Alloy `run`/`check` commands with **one CNF translation**
 instead of one translation per command.
 
-Each command's condition is guarded by a selector variable. The guarded problem is
-translated to CNF once, and each command is answered by solving that CNF with SAT4J
-under assumptions that switch on its selector. The goal is to reuse the
-Kodkod/Pardinus translation, not to make the SAT solver itself faster.
-Answers must match standard Alloy exactly.
+> **Status: proof of concept.** It is not a usable test runner yet.
 
-**Status: proof of concept.** Nothing here is a usable test runner yet.
+## Why
+
+Alloy translates every `run`/`check` command to a SAT problem (CNF) through
+Kodkod/Pardinus, even when many commands share the same model, facts and scope.
+In a test suite with many commands, this translation is repeated for every command.
+
+This project checks whether one translation can be reused for a group of such
+commands while giving **exactly the same SAT/UNSAT answers as standard Alloy**.
+The goal is to reuse the translation, not to make the SAT solver faster.
+
+## How it works
+
+```txt
+facts && (sel_1 => goal_1) && (sel_2 => goal_2) && ... && (sel_n => goal_n)
+                         │
+                         │  translate to CNF once (Kodkod/Pardinus)
+                         ▼
+                one CNF in one SAT4J solver
+                         │
+   command i:  solve with assumptions  sel_i = true, sel_j = false (j ≠ i)
+```
+
+1. Group commands whose Kodkod bounds and options are identical
+   (same scope, bitwidth, symmetry setting, and so on).
+2. For each command, take its goal: the predicate body for `run`, the negated
+   assertion for `check`. Guard it with a fresh selector relation, which has exactly
+   one SAT variable.
+3. Translate the guarded problem once. Read each selector's variable number from
+   Kodkod's `Translation`. Variable numbers are never guessed.
+4. Answer each command by solving the same CNF under assumptions that switch on only
+   its selector (SAT4J's incremental solving).
+5. Check each answer against standard Alloy. For SAT answers, check that the decoded
+   instance satisfies the facts and that command's goal.
+
+Commands that are not supported yet (for example temporal models) are run with
+standard Alloy. They are reported as `fallback` and are never skipped.
+
+## Status
 
 | Step | What | Status |
 | --- | --- | --- |
@@ -17,61 +52,82 @@ Answers must match standard Alloy exactly.
 | 1 | SAT4J: SAT → UNSAT → SAT on one solver under assumptions | pass |
 | 2 | Kodkod: translate once, answer several tests via selectors | pass |
 | 3 | Alloy static models end to end | pass |
-| 4 | Alloy 6 temporal models (Pardinus) | not started |
+| 4 | Alloy 6 temporal models (Pardinus) | in progress |
 | 5 | Benchmarks on public models | not started |
 | 6 | Go/No-Go, CLI | not started |
 
-Results, commands and findings for each step are in [docs/results.md](docs/results.md).
+Results so far (correctness only, not benchmarks):
 
-## Requirements
+- Step 2: 21 Kodkod-level tests in 5 scenarios match standard Kodkod.
+  They need 5 translations instead of 21.
+- Step 3: 30 commands in 3 Alloy files (18 SAT / 12 UNSAT) match standard Alloy and their
+  `expect` values. They need 13 translations instead of 30.
+- A negative control that deliberately breaks the selector mapping is detected (exit 1).
 
-- Java 17 or later (`java` and `javac` on `PATH`)
-- `curl`, `shasum` or `sha256sum`
+Commands, method and findings for each step are in [docs/results.md](docs/results.md).
 
-## Setup
+## Quick start
+
+Requirements: Java 17 or later (`java`, `javac`), `curl`, and `shasum` or `sha256sum`.
 
 ```bash
-scripts/setup.sh   # downloads the Alloy 6.2.0 jar into .alloy/ and checks its SHA-256
+scripts/setup.sh    # download the Alloy 6.2.0 jar into .alloy/ and check its SHA-256
+
+poc/incremental-sat/run.sh SatSmoke                            # Step 1
+poc/incremental-sat/run.sh KodkodSmoke                         # Step 2
+poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als   # Step 3
 ```
 
-## Run the PoC
+Each run prints a table per command and exits with 1 if any answer differs.
+Add `--corrupt-mapping` to `KodkodSmoke` or `StaticBatch` to run the negative control,
+which must fail.
 
-```bash
-poc/incremental-sat/run.sh SatSmoke       # Step 1
-poc/incremental-sat/run.sh KodkodSmoke    # Step 2
-poc/incremental-sat/run.sh KodkodSmoke --corrupt-mapping   # negative control: must FAIL
-poc/incremental-sat/run.sh StaticBatch fixtures/static/*.als                    # Step 3
-poc/incremental-sat/run.sh StaticBatch --corrupt-mapping fixtures/static/*.als  # must FAIL
-```
+`poc/incremental-sat/run.sh` compiles the sources against the Alloy jar and runs the given
+main class through `scripts/java.sh`, which reads these environment variables:
 
-`run.sh` compiles everything under `poc/incremental-sat/src` against the Alloy jar and
-runs the given main class through `scripts/java.sh`.
-
-`scripts/java.sh` options (environment variables):
-
-- `JAVA_XMX`: max heap, default `2g`
-- `LOWPRIO=1`: run at the lowest CPU priority (`nice`, plus `taskpolicy -b` on macOS)
-  so experiments do not disturb other work. Do not use it for benchmarks.
+| Variable | Meaning |
+| --- | --- |
+| `JAVA_XMX` | Max heap (default `2g`) |
+| `LOWPRIO=1` | Lowest CPU priority (`nice`, plus `taskpolicy -b` on macOS), so experiments do not disturb other work. Do not use it for benchmarks. |
+| `DEBUG_GROUPS=1` | `StaticBatch` prints how commands were grouped |
 
 ## Layout
 
 ```txt
-scripts/                 setup and java wrapper
-poc/incremental-sat/src  PoC sources (plain javac, no build tool yet)
-fixtures/static/         static Alloy models with expect values
-docs/results.md          per-step results and findings
+scripts/                  setup.sh (jar download + hash check), java.sh (java wrapper)
+poc/incremental-sat/src/  PoC sources (plain javac, no build tool yet)
+  SatSmoke.java           Step 1
+  CapturingSolver.java    Kodkod SATSolver on SAT4J with solve(assumptions)
+  CapturingFactory.java   SATFactory handed to Kodkod; counts translations
+  KodkodSmoke.java        Step 2
+  AlloyFrame.java         Kodkod problem that Alloy builds for a command
+  StaticBatch.java        Step 3
+fixtures/static/          static Alloy models with expect values
+docs/results.md           per-step results and findings
 ```
 
-## Not supported yet
+## Limitations
 
-- Temporal (`var`, LTL) models: they fall back to standard Alloy.
-- Turning SAT instances back into Alloy's own instance output.
-- Alloy versions other than 6.2.0: Step 3 reads non-public Alloy members by reflection
-  (see docs/results.md).
-- A CLI and machine-readable reports.
+- **Alloy 6.2.0 only.** Alloy has no public API that returns a command's Kodkod
+  formula and bounds. `AlloyFrame` reads six non-public Alloy members by reflection.
+  The jar is not modified. Other Alloy versions may need changes.
+- **Temporal models** (`var`, LTL operators) fall back to standard Alloy (Step 4).
+- **Instances** are checked at the Kodkod level. They are not yet shown in Alloy's own
+  instance format.
+- Alloy turns symmetry breaking off for `expect 1` commands. Such commands form separate
+  groups, which reduces the reuse.
+- There is no CLI and no machine-readable report yet.
+
+## References
+
+- Alloy 6.2.0: <https://github.com/AlloyTools/org.alloytools.alloy/tree/v6.2.0>
+- SAT4J: <https://www.sat4j.org/>
+- COMBA, Automated Combinatorial Test Generation for Alloy (ASE 2025):
+  <https://nmaguirre.github.io/assets/pdf/ase2025b.pdf>. It uses SAT solving under
+  assumptions to generate tests.
 
 ## License
 
 MIT, see [LICENSE](LICENSE). The Alloy distribution jar is downloaded at setup time
 and not redistributed. It bundles Kodkod/Pardinus (MIT) and SAT4J (LGPL 2.1, per
-`LICENSES/SAT4J.txt` in the jar); see the jar's `LICENSES/` directory.
+`LICENSES/SAT4J.txt` in the jar). See the jar's `LICENSES/` directory.
