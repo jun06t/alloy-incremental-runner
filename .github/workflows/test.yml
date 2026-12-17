@@ -40,3 +40,31 @@ jobs:
         with:
           name: test-reports
           path: results/raw/test/
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+      # Error Prone runs on JDK 21+; the sources are still compiled with --release 17.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/cache@v4
+        with:
+          path: .alloy
+          key: alloy-6.2.0-${{ hashFiles('scripts/setup.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: .lint
+          key: lint-${{ hashFiles('scripts/lint.sh') }}
+      - name: Download Alloy 6.2.0 and check its SHA-256
+        run: scripts/setup.sh
+      - name: Error Prone and PMD
+        run: scripts/lint.sh

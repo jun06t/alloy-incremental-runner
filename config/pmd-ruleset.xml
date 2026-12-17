@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PMD rules for scripts/lint.sh. Each excluded rule says why it does not fit this code. -->
+<ruleset name="alloy-incremental-runner"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+  <description>Bug-prone code and outdated Java, without style rules that only reformat.</description>
+
+  <rule ref="category/java/bestpractices.xml">
+    <!-- A CLI and PoC tools: printing to stdout is their job. -->
+    <exclude name="SystemPrintln"/>
+    <!-- Argument and loop counters are advanced on purpose (option values, i++ inside a loop). -->
+    <exclude name="AvoidReassigningLoopVariables"/>
+    <!-- Literal strings first is a style choice; enums and switch are used where it matters. -->
+    <exclude name="LiteralsFirstInComparisons"/>
+    <!-- Smoke tests reuse names such as "AlloyTest"; not JUnit classes. -->
+    <exclude name="UnitTestShouldIncludeAssert"/>
+    <exclude name="UnitTestContainsTooManyAsserts"/>
+    <exclude name="UnitTestAssertionsShouldIncludeMessage"/>
+  </rule>
+
+  <rule ref="category/java/errorprone.xml">
+    <!-- A command whose engine fails must become an ERROR row, never vanish: catching broadly is intended. -->
+    <exclude name="AvoidCatchingGenericException"/>
+    <!-- Counts and indexes such as 0, 1 and -1 are clearer than named constants here. -->
+    <exclude name="AvoidLiteralsInIfCondition"/>
+    <!-- Repeated literals are labels in output and option names. -->
+    <exclude name="AvoidDuplicateLiterals"/>
+    <!-- Accessors of record-like classes share their field names. -->
+    <exclude name="AvoidFieldNameMatchingMethodName"/>
+    <!-- Alloy internals are reached by reflection on purpose (see AlloyFrame). -->
+    <exclude name="AvoidAccessibilityAlteration"/>
+    <!-- null means "no answer" in Cmd; resetForFallback sets it explicitly. -->
+    <exclude name="NullAssignment"/>
+    <!-- AlloyTest is the CLI, not a JUnit test. -->
+    <exclude name="TestClassWithoutTestCases"/>
+    <!-- Main methods of the CLI and PoC tools set the exit code. -->
+    <exclude name="DoNotTerminateVM"/>
+    <!-- System.out is not closed. -->
+    <exclude name="CloseResource"/>
+  </rule>
+
+  <rule ref="category/java/multithreading.xml">
+    <!-- Single-threaded code: HashMap is right. -->
+    <exclude name="UseConcurrentHashMap"/>
+    <!-- Mutable static state is checked by MutableStaticState below; DCL is not used. -->
+    <exclude name="DoNotUseThreads"/>
+  </rule>
+
+  <rule ref="category/java/performance.xml">
+    <!-- One object per command or solver call is the design; not hot loops. -->
+    <exclude name="AvoidInstantiatingObjectsInLoops"/>
+    <!-- StringBuilder sizes are not worth tuning for a few lines of output. -->
+    <exclude name="InsufficientStringBufferDeclaration"/>
+    <exclude name="ConsecutiveAppendsShouldReuse"/>
+    <exclude name="ConsecutiveLiteralAppends"/>
+  </rule>
+
+  <!-- Selected design and code style rules -->
+  <rule ref="category/java/design.xml/MutableStaticState"/>
+  <rule ref="category/java/design.xml/ImmutableField"/>
+  <rule ref="category/java/design.xml/SimplifyBooleanReturns"/>
+  <rule ref="category/java/design.xml/AvoidThrowingRawExceptionTypes"/>
+  <rule ref="category/java/design.xml/AvoidThrowingNullPointerException"/>
+  <rule ref="category/java/codestyle.xml/UnnecessaryFullyQualifiedName"/>
+  <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
+  <rule ref="category/java/codestyle.xml/UnnecessaryModifier"/>
+  <rule ref="category/java/codestyle.xml/UnnecessaryReturn"/>
+  <!-- UselessParentheses is not used: Error Prone OperatorPrecedence asks for those parentheses. -->
+  <rule ref="category/java/codestyle.xml/UseDiamondOperator"/>
+  <rule ref="category/java/codestyle.xml/IdenticalCatchBranches"/>
+  <rule ref="category/java/codestyle.xml/FieldNamingConventions"/>
+  <rule ref="category/java/codestyle.xml/ClassNamingConventions">
+    <properties>
+      <!-- Utility classes such as AlloyBatch keep their PoC step names. -->
+      <property name="utilityClassPattern" value="[A-Z][a-zA-Z0-9]*"/>
+    </properties>
+  </rule>
+</ruleset>
