@@ -13,7 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs. actions/checkout creates a SHA-1
+      # repository and cannot fetch them, so check out with plain git.
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
