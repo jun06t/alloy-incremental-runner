@@ -27,7 +27,9 @@ repositories {
 
 dependencies {
     implementation(alloyJar)
-    errorprone("com.google.errorprone:error_prone_core:2.54.0")
+    // Only with -Plint: Error Prone's classes need JDK 21+, and javac loads them from the
+    // processor path even when the plugin is disabled.
+    if (lint) errorprone("com.google.errorprone:error_prone_core:2.54.0")
 }
 
 sourceSets {
