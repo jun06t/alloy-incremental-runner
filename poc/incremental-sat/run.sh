@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Compile the PoC sources and run one main class.
+# Usage: poc/incremental-sat/run.sh <MainClass> [args...]
+set -euo pipefail
+P="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$P/../.." && pwd)"
+JAR="$ROOT/.alloy/org.alloytools.alloy.dist.jar"
+mkdir -p "$P/build"
+javac -Xlint:all,-classfile -cp "$JAR" -d "$P/build" "$P"/src/*.java
+exec "$ROOT/scripts/java.sh" -cp "$JAR:$P/build" "$@"
