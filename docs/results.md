@@ -47,7 +47,7 @@ The pinned hash shows that the jar has not changed since it was pinned. It does 
 ## Step 1: SAT4J assumptions — pass
 
 ```bash
-poc/incremental-sat/run.sh SatSmoke
+scripts/run-class.sh SatSmoke
 # OK: SAT -> UNSAT -> SAT
 ```
 
@@ -57,8 +57,8 @@ This step shows only that the assumptions are independent of each other. It does
 ## Step 2: Kodkod CNF reuse — pass
 
 ```bash
-poc/incremental-sat/run.sh KodkodSmoke
-poc/incremental-sat/run.sh KodkodSmoke --corrupt-mapping   # must FAIL (exit 1)
+scripts/run-class.sh KodkodSmoke
+scripts/run-class.sh KodkodSmoke --corrupt-mapping   # must FAIL (exit 1)
 ```
 
 ### Method
@@ -134,9 +134,9 @@ so the comparison does detect a wrong mapping.
 
 ```bash
 F="fixtures/static/owner.als fixtures/static/graph.als fixtures/static/misc.als"
-poc/incremental-sat/run.sh AlloyBatch $F
-poc/incremental-sat/run.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
-DEBUG_GROUPS=1 poc/incremental-sat/run.sh AlloyBatch $F      # print group keys
+scripts/run-class.sh AlloyBatch $F
+scripts/run-class.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
+DEBUG_GROUPS=1 scripts/run-class.sh AlloyBatch $F      # print group keys
 ```
 
 ### Route taken: B (selectors injected at the Kodkod level)
@@ -237,8 +237,8 @@ rotating selectors cannot change the answer.
 
 ```bash
 F="fixtures/static/*.als fixtures/temporal/*.als"
-poc/incremental-sat/run.sh AlloyBatch $F
-poc/incremental-sat/run.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
+scripts/run-class.sh AlloyBatch $F
+scripts/run-class.sh AlloyBatch --corrupt-mapping $F   # must FAIL (exit 1)
 ```
 
 ### How Pardinus solves a temporal command
