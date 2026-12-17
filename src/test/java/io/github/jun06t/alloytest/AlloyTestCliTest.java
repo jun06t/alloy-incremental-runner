@@ -267,12 +267,37 @@ class AlloyTestCliTest {
         Path report = tmp.resolve("r.json");
         Result r = run("run", "--no-color", "--json", report.toString(), "fixtures/temporal/rooms.als");
         assertEquals(0, r.exit(), r.out());
-        Map<String, Object> engines = new LinkedHashMap<>();
-        for (Map<String, Object> c : commands(json(report))) engines.put((String) c.get("label"), c.get("engine"));
-        assertEquals(Map.of("SwitchedRoomsAreOn", "standard", "OneRoomIsOn", "standard", "OnStaysOn", "incremental",
-                "OnGrows", "incremental", "NeverOn", "standard"), engines);
+        assertEquals(Map.of("SwitchedRoomsAreOn", "standard UNSAT", "OneRoomIsOn", "standard UNSAT",
+                "OnStaysOn", "incremental UNSAT", "OnGrows", "incremental UNSAT", "NeverOn", "standard SAT 1",
+                "SomeRoomTurnsOn", "incremental SAT 2"), outcomes(json(report)));
         assertEquals(0, summary(json(report), "fallback"));
         assertEquals(1, summary(json(report), "groups"));
+    }
+
+    /**
+     * rooms_fact.als: a fact declares a variable over a set. Checking a SAT answer of the shared
+     * CNF evaluates it and fails; that command runs with standard Alloy (fallback), and the UNSAT
+     * commands keep their answers from the shared CNF.
+     */
+    @Test
+    void failedCheckOfOneAnswerFallsBackForThatCommandOnly() throws Exception {
+        Path report = tmp.resolve("r.json");
+        Result r = run("run", "--no-color", "--json", report.toString(), "fixtures/temporal/rooms_fact.als");
+        assertEquals(0, r.exit(), r.out());
+        assertEquals(Map.of("OnStaysOn", "incremental UNSAT", "OnGrows", "incremental UNSAT",
+                "SomeRoomTurnsOn", "fallback SAT 2", "AllRoomsOn", "fallback SAT 1"), outcomes(json(report)));
+        assertEquals(1, summary(json(report), "groups"));
+    }
+
+    /** Label to "engine actual [traceLength]" for every command of a --json report. */
+    static Map<String, String> outcomes(Map<String, Object> report) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (Map<String, Object> c : commands(report)) {
+            Object len = c.get("traceLength");
+            String suffix = len == null || ((Number) len).intValue() < 0 ? "" : " " + len;
+            m.put((String) c.get("label"), c.get("engine") + " " + c.get("actual") + suffix);
+        }
+        return m;
     }
 
     @ParameterizedTest

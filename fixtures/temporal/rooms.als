@@ -20,3 +20,7 @@ check OneRoomIsOn for 3 but 2 steps expect 0
 check OnStaysOn for 3 but 2 steps expect 0
 check OnGrows for 3 but 2 steps expect 0
 check NeverOn for 3 but 2 steps expect 1
+
+// Shares the CNF with OnStaysOn and OnGrows (no expect, so symmetry breaking stays on) and is
+// SAT only from trace length 2: checks that a SAT answer on the shared CNF keeps its selector.
+run SomeRoomTurnsOn { no On and after some On } for 3 but 2 steps
