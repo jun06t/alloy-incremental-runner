@@ -13,18 +13,37 @@ sha256() {
   else shasum -a 256 "$1" | awk '{print $1}'; fi
 }
 
+mismatch() {
+  echo "SHA-256 mismatch for $1" >&2
+  echo "  expected: $SHA256" >&2
+  echo "  actual:   $2" >&2
+}
+
 mkdir -p "$(dirname "$JAR")"
-if [[ ! -f "$JAR" ]]; then
-  echo "Downloading $URL"
-  curl -fL "$URL" -o "$JAR.part"
-  mv "$JAR.part" "$JAR"
+
+# A jar that is already there but is not Alloy 6.2.0 is moved aside, so that
+# bin/alloy-test and the build, which only look for the file, never use it.
+if [[ -f "$JAR" ]]; then
+  actual="$(sha256 "$JAR")"
+  if [[ "$actual" != "$SHA256" ]]; then
+    mismatch "$JAR" "$actual"
+    mv "$JAR" "$JAR.rejected"
+    echo "  moved to $JAR.rejected; run scripts/setup.sh again to download Alloy 6.2.0" >&2
+    exit 1
+  fi
 fi
 
-actual="$(sha256 "$JAR")"
-if [[ "$actual" != "$SHA256" ]]; then
-  echo "SHA-256 mismatch for $JAR" >&2
-  echo "  expected: $SHA256" >&2
-  echo "  actual:   $actual" >&2
-  exit 1
+# The download gets its final name only after its SHA-256 has been checked.
+if [[ ! -f "$JAR" ]]; then
+  tmp="$(mktemp "$JAR.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  echo "Downloading $URL"
+  curl -fL --proto '=https' --proto-redir '=https' "$URL" -o "$tmp"
+  actual="$(sha256 "$tmp")"
+  if [[ "$actual" != "$SHA256" ]]; then
+    mismatch "the download" "$actual"
+    exit 1
+  fi
+  mv "$tmp" "$JAR"
 fi
-echo "OK: $JAR ($actual)"
+echo "OK: $JAR ($SHA256)"
