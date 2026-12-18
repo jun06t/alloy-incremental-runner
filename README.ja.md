@@ -219,6 +219,11 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 指定したときは、`alloy exec` と同じく `DIR` に直接書かれます。それ以外は、ファイルごとに
 `DIR/<.als を除いたパス>/` に書かれます。書く前に、そのディレクトリから前回の `receipt.json` と
 `*-solution-*` のファイルが削除されます。他のファイルは残ります。
+ファイルごとのディレクトリは、必ず `DIR` の下に作られます。次のときはそのファイルが ERROR になり、
+何も削除されず、何も書かれません。`.als` を除いたファイル名が空、`.`、`..` のとき。別のファイルが
+同じディレクトリを使っているとき（カレントディレクトリの外のファイルは、ファイル名だけで
+ディレクトリが決まります）。途中のディレクトリがシンボリックリンクのとき。
+修飾されたラベル（`L/p`）の `/` は、ファイル名では `.` になります（`L.p-solution-0.md`）。
 標準の Alloy で答えた命令（エンジンが `standard` か `fallback`）は、その答えから解ファイルを書きます。
 共有した CNF からは Alloy のインスタンスが得られないため、共有した CNF で答えた命令は、標準の Alloy で
 解き直して解ファイルを書きます。書く命令1つにつき、変換が1回増えます。`--solutions` で、解ファイルを書く命令を選びます。
@@ -314,6 +319,12 @@ docs/results.md           各 Step の結果と分かったこと
 2. 同じバージョンのタグを push します：`git tag v0.1.0 && git push origin v0.1.0`
 3. `release.yml` が、タグと `VERSION` が一致するかを確認します。そのうえで `scripts/test.sh` を
    実行し、jar を作って、jar と SHA-256 を付けた GitHub Release を公開します。
+   テストとビルドは、リポジトリを読む権限だけのジョブで実行されます。jar を公開するのは別のジョブで、
+   このジョブはリポジトリと依存ライブラリのコードを実行しません。
+
+ワークフローが使う Action は、`.github/workflows/actions.lock` でコミットに固定しています。
+`uses:` の行を変えたら、`gh actions-lock`（[gh-actions-lock](https://github.com/github/gh-actions-lock)
+拡張）を実行して、ロックファイルをコミットします。
 
 ## 制限事項
 
