@@ -180,7 +180,11 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 The exit code is 1 if any command is `FAIL`, `XPASS` or `ERROR`, 2 for usage errors, and 0
 otherwise. `--verbose` prints a table of every command, with the engine used (`incremental`,
 `standard`, `fallback` or `baseline`). `--json FILE` writes all results. Colors are used only on a
-terminal and not when `NO_COLOR` is set or `--no-color` is given.
+terminal and not when `NO_COLOR` is set or `--no-color` is given. Control characters in file
+names, messages and known-failure reasons are printed as `\uXXXX`.
+
+`--timeout SECONDS` ends the whole run with exit code 1 when it takes longer. Without it there
+is no time limit. The process is ended at once, so no summary and no `--json` file is written.
 
 ### Known failures
 
@@ -217,7 +221,7 @@ Differences from `alloy exec` 6.2.0:
 
 Runner options: `--engine incremental|baseline`, `--batch-size N`, `--min-shared-ms MS`,
 `--no-solve-limit`, `--known-failures FILE`, `--solutions failed|all|none`, `--json FILE`,
-`--verbose`, `--no-color`, `--no-check-models`.
+`--timeout SECONDS`, `--verbose`, `--no-color`, `--no-check-models`.
 
 ### Output directory
 
@@ -330,10 +334,39 @@ docs/results.md           per-step results and findings
    builds the jar and publishes a GitHub Release with the jar and its SHA-256.
    The tests and the build run in a job that can only read the repository; a second job,
    which runs no code of the repository or of its dependencies, publishes the jar.
+   The build stops if the tag no longer points to the commit of the push that started it.
+4. The release job also records where the jar was built (a build provenance attestation).
+   Check a downloaded jar with
+   `gh attestation verify alloy-test-X.Y.Z.jar --repo jun06t/alloy-incremental-runner`.
 
 The actions used by the workflows are locked to commits in `.github/workflows/actions.lock`.
 After changing a `uses:` line, run `gh actions-lock` (the
 [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) and commit the lockfile.
+
+Gradle checks the SHA-256 of every plugin and library it downloads against
+`gradle/verification-metadata.xml`, and CI checks `gradle-wrapper.jar` against the checksums
+published by Gradle. After changing a plugin or dependency version, write the file again from
+an empty Gradle cache (with a filled cache, files that are already there are left out) and
+review the diff:
+
+```bash
+GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 \
+  -Plint lint test jar experimentsClasses
+```
+
+`scripts/setup.sh` gives the Alloy jar its final name only after its SHA-256 matches. A jar
+that is already in `.alloy/` and does not match is moved to `*.rejected`.
+
+## Models you did not write
+
+`alloy-test` runs with your permissions and is not a sandbox. With models from someone else:
+
+- `open` reads `.als` and `.md` files outside the PATH you gave: Alloy looks them up from the
+  directory that the `module` declaration of the file points to, which can be a parent directory.
+  A symbolic link to a file is followed. `receipt.json` contains the source of each `.als` file.
+- A model can ask for large scopes, and `--repeat 0` writes every solution. Use `--timeout`,
+  and `JAVA_XMX` (default `2g`) with `bin/alloy-test`, to limit time and memory.
+- Run them in a container or a CI job that has nothing else to read.
 
 ## Limitations
 

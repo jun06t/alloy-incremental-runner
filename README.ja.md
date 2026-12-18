@@ -174,7 +174,11 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 `FAIL`、`XPASS`、`ERROR` が1件でもあれば終了コードは 1、使い方の誤りは 2、それ以外は 0 です。
 `--verbose` を付けると、全命令の表が使ったエンジン（`incremental`、`standard`、`fallback`、`baseline`）付きで
 表示されます。`--json FILE` を付けると、すべての結果が JSON で書き出されます。色は端末に出力するときだけ
-付き、`NO_COLOR` が設定されているときと `--no-color` を付けたときは付きません。
+付き、`NO_COLOR` が設定されているときと `--no-color` を付けたときは付きません。ファイル名、メッセージ、
+既知の失敗の理由に含まれる制御文字は、`\uXXXX` と表示されます。
+
+`--timeout SECONDS` を付けると、実行全体がその秒数を超えたときに終了コード 1 で終わります。付けなければ
+時間の制限はありません。プロセスはその場で終了するため、集計と `--json` のファイルは書かれません。
 
 ### 既知の失敗
 
@@ -210,7 +214,7 @@ XPASS fixtures/runner/library.als:28  Run NoLoanAtAll for 3 expect 1
 
 ランナーのオプション：`--engine incremental|baseline`、`--batch-size N`、`--min-shared-ms MS`、
 `--no-solve-limit`、`--known-failures FILE`、`--solutions failed|all|none`、`--json FILE`、
-`--verbose`、`--no-color`、`--no-check-models`。
+`--timeout SECONDS`、`--verbose`、`--no-color`、`--no-check-models`。
 
 ### 出力ディレクトリ
 
@@ -321,10 +325,39 @@ docs/results.md           各 Step の結果と分かったこと
    実行し、jar を作って、jar と SHA-256 を付けた GitHub Release を公開します。
    テストとビルドは、リポジトリを読む権限だけのジョブで実行されます。jar を公開するのは別のジョブで、
    このジョブはリポジトリと依存ライブラリのコードを実行しません。
+   タグが、実行を始めた push のコミットを指さなくなっていたら、ビルドは止まります。
+4. リリースのジョブは、jar をどこでビルドしたかの記録（build provenance attestation）も残します。
+   ダウンロードした jar は、次のコマンドで確認できます。
+   `gh attestation verify alloy-test-X.Y.Z.jar --repo jun06t/alloy-incremental-runner`
 
 ワークフローが使う Action は、`.github/workflows/actions.lock` でコミットに固定しています。
 `uses:` の行を変えたら、`gh actions-lock`（[gh-actions-lock](https://github.com/github/gh-actions-lock)
 拡張）を実行して、ロックファイルをコミットします。
+
+Gradle は、ダウンロードするプラグインとライブラリの SHA-256 を `gradle/verification-metadata.xml` と
+照合します。CI は、`gradle-wrapper.jar` を Gradle が公開しているチェックサムと照合します。
+プラグインや依存のバージョンを変えたら、空の Gradle キャッシュでこのファイルを書き直し、差分を確認します。
+キャッシュにファイルが残っていると、そのファイルは書き出されません。
+
+```bash
+GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 \
+  -Plint lint test jar experimentsClasses
+```
+
+`scripts/setup.sh` は、SHA-256 が一致した Alloy の jar だけを `.alloy/` に置きます。すでに `.alloy/` にある
+jar が一致しないときは、その jar を `*.rejected` に移動します。
+
+## 他人が書いたモデルを実行するとき
+
+`alloy-test` は、実行した人の権限で動きます。サンドボックスではありません。他人が書いたモデルを
+実行するときは、次の点に注意してください。
+
+- `open` は、指定した PATH の外にある `.als` と `.md` も読みます。Alloy は、ファイルの `module` 宣言から
+  決まるディレクトリを起点に探すため、親ディレクトリも対象になります。ファイルへのシンボリックリンクも
+  たどります。`receipt.json` には、各 `.als` ファイルのソースが入ります。
+- モデルは大きなスコープを指定できます。`--repeat 0` はすべての解を書き出します。時間は `--timeout` で、
+  メモリは `bin/alloy-test` の `JAVA_XMX`（既定は `2g`）で制限できます。
+- 読まれて困るファイルがないコンテナや CI のジョブで実行してください。
 
 ## 制限事項
 
