@@ -63,4 +63,8 @@ expect_exit 0 jar-version            java -jar "$JARDIR/$(basename "$RELJAR")" -
 expect_exit 0 jar-run                java -jar "$JARDIR/$(basename "$RELJAR")" run "${FIXTURES[@]}"
 expect_exit 2 jar-without-alloy      java -jar "$JARDIR/alone/$(basename "$RELJAR")" run "${FIXTURES[@]}"
 
+# --timeout ends the run with exit code 1 (1 ms is over before the first file is parsed)
+expect_exit 1 timeout                $CLI run --timeout 0.001 "${FIXTURES[@]}"
+grep -q 'took longer than --timeout' "$OUT/timeout.txt" || fail "timeout: no message"
+
 echo "all tests passed"

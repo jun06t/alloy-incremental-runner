@@ -24,6 +24,7 @@ import kodkod.engine.satlab.SATFactory;
  * @param type          -t/--type: solution file type, as in {@code alloy exec}
  * @param commandFilter -c/--command: an index or a glob on the label, or null
  * @param repeat        -r/--repeat: solutions per command (0 is turned into Integer.MAX_VALUE)
+ * @param timeoutMs     --timeout in milliseconds, or 0 for no limit
  * @param quiet         -q: no per-file lines
  * @param verbose       --verbose: a table of every command
  * @param color         ANSI colors (terminal, no NO_COLOR, no --no-color)
@@ -31,7 +32,8 @@ import kodkod.engine.satlab.SATFactory;
  * @param alloy         Alloy options from -s -y -d -u -n; copy with dup() before use
  */
 record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Settings settings, Path json, Path output,
-                  Solutions solutions, String type, String commandFilter, int repeat, boolean quiet, boolean verbose,
+                  Solutions solutions, String type, String commandFilter, int repeat, long timeoutMs, boolean quiet,
+                  boolean verbose,
                   boolean color, KnownFailures known, A4Options alloy) {
 
     /** --solutions: which SAT commands get solution files with --output. */
@@ -70,6 +72,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
               --solutions WHICH       solution files with --output: failed (default; SAT commands
                                       that are FAIL, XFAIL or XPASS), all (every SAT command), none
               --json FILE             write all results as JSON
+              --timeout SECONDS       stop the whole run after SECONDS (exit code 1; default: no limit)
               --verbose               print a table of every command
               --no-color              no ANSI colors (also off when NO_COLOR is set or not a terminal)
               --no-check-models       skip evaluating decoded instances (incremental)
@@ -119,6 +122,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
         private Integer unrolls;
         private Integer symmetry;
         private int repeat = 1;
+        private long timeoutMs;
         private boolean noOverflow;
         private boolean quiet;
         private boolean verbose;
@@ -139,7 +143,8 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
             }
             // Options with a value take it after '=' or from the next argument.
             boolean takesValue = switch (a) {
-                case "--engine", "--batch-size", "--min-shared-ms", "--json", "--known-failures", "--solutions", "-o", "--output",
+                case "--engine", "--batch-size", "--min-shared-ms", "--json", "--known-failures", "--solutions", "--timeout",
+                     "-o", "--output",
                      "-t", "--type", "-c", "--command", "-r", "--repeat", "-d", "--depth", "-y", "--ymmetry",
                      "--symmetry", "-u", "--unrolls", "-s", "--solver" -> true;
                 default -> false;
@@ -158,6 +163,7 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
                 case "--min-shared-ms" -> settings = settings.withMinSharedMs(number(v, a));
                 case "--no-solve-limit" -> settings = settings.withSolveLimit(false);
                 case "--json" -> json = v;
+                case "--timeout" -> timeoutMs = seconds(v, a);
                 case "--known-failures" -> known.load(v);
                 case "--solutions" -> solutions = v;
                 case "--no-check-models" -> settings = settings.withCheckModels(false);
@@ -217,8 +223,20 @@ record CliOptions(List<String> paths, AlloyBatch.Engine engine, AlloyBatch.Setti
             }
             return new CliOptions(List.copyOf(paths), e, settings, json == null ? null : Path.of(json),
                     output == null ? null : Path.of(output), sol, type, commandFilter,
-                    repeat == 0 ? Integer.MAX_VALUE : repeat, quiet, verbose,
+                    repeat == 0 ? Integer.MAX_VALUE : repeat, timeoutMs, quiet, verbose,
                     color && isTerminal() && System.getenv("NO_COLOR") == null, known, alloy);
+        }
+
+        /** A positive number of seconds (fractions allowed), in milliseconds. */
+        private static long seconds(String s, String option) throws UsageException {
+            UsageException u = new UsageException(option + " needs a number of seconds greater than 0, got '" + s + "'");
+            try {
+                double d = Double.parseDouble(s);
+                if (d > 0 && d <= Integer.MAX_VALUE) return Math.max(1, Math.round(d * 1000));
+            } catch (NumberFormatException e) {
+                u.initCause(e);
+            }
+            throw u;
         }
 
         private static int number(String s, String option) throws UsageException {

@@ -24,6 +24,10 @@ jobs:
           git fetch -q --depth=1 origin "${GITHUB_REF}"
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %s'
+          # The tag may have moved since the push that started this run: build only that push's commit.
+          [[ "$(git rev-parse HEAD)" == "${GITHUB_SHA}" ]] || {
+            echo "${GITHUB_REF} is not at ${GITHUB_SHA} any more" >&2; exit 1; }
+      - uses: gradle/actions/wrapper-validation@v6.5.0
       - uses: actions/setup-java@v4.9.1
         with:
           distribution: temurin
@@ -60,6 +64,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      id-token: write       # for the build provenance attestation
+      attestations: write
     steps:
       - name: Download the release jar
         uses: actions/download-artifact@v4.3.0
@@ -89,3 +95,8 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             "dist/alloy-test-${version}.jar" "dist/alloy-test-${version}.jar.sha256" \
             --repo "${GITHUB_REPOSITORY}" --title "alloy-test ${version}" --notes-file notes.md
+      # After the release, so that a failure here does not keep the jar from being published.
+      - name: Attest the build provenance of the jar
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: dist/alloy-test-*.jar
