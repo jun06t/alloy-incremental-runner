@@ -29,7 +29,7 @@ import org.alloytools.alloy.dto.SolutionDTO;
  * {@code alloy exec} solves it) gives its solution here. The shared CNF only has
  * Kodkod-level instances, so a command answered there is solved again with standard
  * Alloy. Each solution is written by Alloy's own {@code CLI.generate} (private, read by
- * reflection). File names are {@code <label>-solution-<n>.<ext>}; types are none, text,
+ * reflection). File names are {@code <label>-solution-<n>.<ext>} (see {@link #fileLabel}); types are none, text,
  * table, json and xml, as in {@code alloy exec}.
  */
 final class SolutionFiles {
@@ -78,7 +78,7 @@ final class SolutionFiles {
             SolutionDTO dto = s.toDTO();
             dtos.add(dto);
             try {
-                File f = (File) generate.invoke(cli, world, s, type, outdir, command.label, index, dto);
+                File f = (File) generate.invoke(cli, world, s, type, outdir, fileLabel(command.label), index, dto);
                 if (f != null) paths.add(f.getPath());
             } catch (InvocationTargetException e) {
                 throw e.getCause() instanceof Exception ex ? ex : e;
@@ -89,6 +89,13 @@ final class SolutionFiles {
         } while (s.satisfiable());
         return new Written(paths, dtos);
     }
+
+    /**
+     * The label as it goes into a file name. The label of a command on a predicate of an
+     * opened module is qualified ({@code L/p}); its "/" would make a subdirectory of the
+     * output directory, so it is written as "." (no label contains one).
+     */
+    static String fileLabel(String label) { return label.replace('/', '.').replace('\\', '.'); }
 
     /**
      * receipt.json as {@code alloy exec} writes it (ExecutionDTO, same fields and values), plus

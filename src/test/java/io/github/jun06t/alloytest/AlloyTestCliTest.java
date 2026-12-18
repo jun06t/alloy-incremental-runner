@@ -184,6 +184,70 @@ class AlloyTestCliTest {
         assertEquals(List.of(2L, 2L, 1L), List.of(summary(j, "commands"), summary(j, "pass"), summary(j, "error")));
     }
 
+    private static final String MODEL = "sig A {}\nrun {some A} for 2 expect 1\n";
+
+    /** A file named "...als" would get OUTPUT/.. as its directory: nothing is deleted or written there. */
+    @Test
+    void outputDirectoryNeverLeavesOutput() throws Exception {
+        Path models = Files.createDirectories(tmp.resolve("escape/models"));
+        Files.writeString(models.resolve("a.als"), MODEL);
+        Files.writeString(models.resolve("...als"), MODEL);
+        Files.writeString(models.resolve(".als"), MODEL);
+        Path parent = Files.createDirectories(tmp.resolve("escape/outroot"));
+        Files.writeString(parent.resolve("receipt.json"), "keep");
+        Files.writeString(parent.resolve("x-solution-0.txt"), "keep");
+        Path out = parent.resolve("out");
+        Result r = run("run", "--no-color", "--solutions", "all", "-t", "text", "-o", out.toString(), models.toString());
+        assertEquals(1, r.exit, r.out);
+        assertTrue(r.out.contains("3 commands in 3 files: 3 passed, 0 failed, 2 errors"), r.out);
+        assertTrue(r.out.contains("the file name gives no output directory under"), r.out);
+        assertEquals("keep", Files.readString(parent.resolve("receipt.json")));
+        assertEquals("keep", Files.readString(parent.resolve("x-solution-0.txt")));
+        assertEquals(List.of("receipt.json", "run$1-solution-0.txt"), names(out.resolve("a")));
+        assertEquals(List.of("a"), names(out));
+    }
+
+    /** Files outside the current directory are named by their file name: the second x.als does not replace the first. */
+    @Test
+    void outputDirectoryIsUsedByOneFile() throws Exception {
+        Path a = Files.createDirectories(tmp.resolve("same/a"));
+        Path b = Files.createDirectories(tmp.resolve("same/b"));
+        Files.writeString(a.resolve("x.als"), MODEL);
+        Files.writeString(b.resolve("x.als"), "sig B {}\nrun {some B} for 2 expect 1\n");
+        Path out = tmp.resolve("same/out");
+        Result r = run("run", "--no-color", "--solutions", "all", "-t", "text", "-o", out.toString(), a.toString(), b.toString());
+        assertEquals(1, r.exit, r.out);
+        assertTrue(r.out.contains("is already the output directory of another file"), r.out);
+        assertTrue(Files.readString(out.resolve("x/receipt.json")).contains("\"A\""));
+    }
+
+    /** A symbolic link below OUTPUT is not followed. */
+    @Test
+    void outputDirectoryDoesNotFollowLinks() throws Exception {
+        Path models = Files.createDirectories(tmp.resolve("link/models"));
+        Files.writeString(models.resolve("a.als"), MODEL);
+        Path elsewhere = Files.createDirectories(tmp.resolve("link/elsewhere"));
+        Path out = Files.createDirectories(tmp.resolve("link/out"));
+        Files.createSymbolicLink(out.resolve("a"), elsewhere);
+        Result r = run("run", "--no-color", "--solutions", "all", "-o", out.toString(), models.toString());
+        assertEquals(1, r.exit, r.out);
+        assertTrue(r.out.contains("is a symbolic link"), r.out);
+        assertEquals(List.of(), names(elsewhere));
+    }
+
+    /** The "/" of a qualified label (L/p) does not make a subdirectory. */
+    @Test
+    void qualifiedLabelStaysInOutputDirectory() throws Exception {
+        Path dir = Files.createDirectories(tmp.resolve("qualified/sub"));
+        Files.writeString(dir.resolve("lib.als"), "module sub/lib\nsig A {}\npred p { some A }\n");
+        Path main = dir.resolveSibling("main.als");
+        Files.writeString(main, "open sub/lib as L\nrun L/p for 3 expect 1\n");
+        Path out = tmp.resolve("qualified/out");
+        Result r = run("run", "--no-color", "--solutions", "all", "-t", "text", "-o", out.toString(), main.toString());
+        assertEquals(0, r.exit, r.out);
+        assertEquals(List.of("L.p-solution-0.txt", "receipt.json"), names(out));
+    }
+
     /** Several files: one directory per file; a rerun replaces only receipt.json and solution files. */
     @Test
     void outputDirectoryPerFileKeepsOtherFiles() throws Exception {

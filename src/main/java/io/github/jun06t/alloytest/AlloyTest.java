@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -79,6 +80,8 @@ public final class AlloyTest {
     private final CliOptions options;
     /** One .als file given: write into DIR itself, as {@code alloy exec -o DIR file.als} does. */
     private final boolean singleFile;
+    /** Output directories given to files so far (see {@link #outputDir}). */
+    private final Set<Path> outputDirs = new HashSet<>();
     private final AlloyBatch.Stats stats = new AlloyBatch.Stats();
     private long solutionNs;
 
@@ -163,12 +166,12 @@ public final class AlloyTest {
         A4Options opt = options.alloy().dup();
         Output output = null;
         if (options.output() != null) {
-            File dir = outputDir(file);
             try {
+                File dir = outputDir(file);
                 clearOutput(dir.toPath());
                 output = new Output(dir, new SolutionFiles(options.type()));
-            } catch (Exception e) {   // reflection and I/O errors: the file gets an ERROR row
-                rows.add(fileError(file, "writing " + dir + ": " + oneLine(e.toString())));
+            } catch (Exception e) {   // reflection and I/O errors, or no safe directory: the file gets an ERROR row
+                rows.add(fileError(file, "output: " + oneLine(e.toString())));
             }
         }
         if (output != null) {
@@ -325,14 +328,26 @@ public final class AlloyTest {
     /**
      * OUTPUT itself when one .als file is given (as {@code alloy exec -o}); otherwise
      * OUTPUT/&lt;path of the .als file without .als&gt;, relative to the current directory when possible.
+     *
+     * <p>The directory is always below OUTPUT, since files are deleted from it and written
+     * into it: a file whose name without .als is empty, "." or ".." has no directory, a
+     * directory is used by one file only, and no symbolic link below OUTPUT is followed.
      */
-    private File outputDir(String file) {
+    private File outputDir(String file) throws IOException {
         if (singleFile) return options.output().toFile();
         Path abs = Path.of(file).toAbsolutePath().normalize();
         Path cwd = Path.of("").toAbsolutePath();
-        String rel = (abs.startsWith(cwd) ? cwd.relativize(abs) : abs.getFileName()).toString();
-        if (rel.endsWith(".als")) rel = rel.substring(0, rel.length() - ".als".length());
-        return options.output().resolve(rel).toFile();
+        Path rel = abs.startsWith(cwd) ? cwd.relativize(abs) : abs.getFileName();
+        String name = rel.getFileName().toString();
+        if (name.endsWith(".als")) name = name.substring(0, name.length() - ".als".length());
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name))
+            throw new IOException("the file name gives no output directory under " + options.output());
+        Path dir = options.output().resolve(rel.resolveSibling(name));
+        for (Path p = dir; p != null && !p.equals(options.output()); p = p.getParent())
+            if (Files.isSymbolicLink(p)) throw new IOException(p + " is a symbolic link");
+        if (!outputDirs.add(dir.toAbsolutePath().normalize()))
+            throw new IOException(dir + " is already the output directory of another file");
+        return dir.toFile();
     }
 
     private Row fileError(String file, String message) {

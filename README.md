@@ -226,6 +226,11 @@ are written in the format of `alloy exec --output`. When the only PATH is one `.
 they go into `DIR` itself, as with `alloy exec`. Otherwise each file gets
 `DIR/<path of the .als without .als>/`. Before writing, `receipt.json` and
 `*-solution-*` files of an earlier run are deleted from that directory; other files are kept.
+The directory of a file is always below `DIR`. A file gets an ERROR, and nothing is deleted
+or written for it, when its name without `.als` is empty, `.` or `..`, when another file
+already has the same directory (files outside the current directory are named by their file
+name only), or when a directory on the way is a symbolic link. The `/` of a qualified label
+(`L/p`) is written as `.` in the file name (`L.p-solution-0.md`).
 A command answered by standard Alloy (engine `standard` or `fallback`) has its solution files
 written from that answer. The shared CNF does not produce Alloy instances, so a command answered
 there is solved again with standard Alloy, which costs one translation per written command.
@@ -323,6 +328,12 @@ docs/results.md           per-step results and findings
 2. Push a matching tag: `git tag v0.1.0 && git push origin v0.1.0`.
 3. `release.yml` checks that the tag matches `VERSION`. It then runs `scripts/test.sh`,
    builds the jar and publishes a GitHub Release with the jar and its SHA-256.
+   The tests and the build run in a job that can only read the repository; a second job,
+   which runs no code of the repository or of its dependencies, publishes the jar.
+
+The actions used by the workflows are locked to commits in `.github/workflows/actions.lock`.
+After changing a `uses:` line, run `gh actions-lock` (the
+[gh-actions-lock](https://github.com/github/gh-actions-lock) extension) and commit the lockfile.
 
 ## Limitations
 
