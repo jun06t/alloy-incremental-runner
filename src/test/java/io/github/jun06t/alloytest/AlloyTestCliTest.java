@@ -1,6 +1,7 @@
 package io.github.jun06t.alloytest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -185,6 +186,37 @@ class AlloyTestCliTest {
     }
 
     private static final String MODEL = "sig A {}\nrun {some A} for 2 expect 1\n";
+
+    /** Control characters of a file name and of a known-failures reason are printed as \\uXXXX. */
+    @Test
+    void controlCharactersAreEscaped() throws Exception {
+        Path dir = Files.createDirectories(tmp.resolve("control"));
+        Path model = dir.resolve("a\u001b[2J\nFAKE ok.als");
+        Files.writeString(model, "sig A {}\nrun r {some A} for 2 expect 0\n");
+        Path known = dir.resolve("known.txt");
+        // The list names the file by a path without white space: a link to the model.
+        Path link = dir.resolve("link.als");
+        Files.createSymbolicLink(link, model);
+        Files.writeString(known, link + " r why\u001b[31m\n");
+        Result r = run("run", "--no-color", "--verbose", "--known-failures", known.toString(), model.toString(), link.toString());
+        assertEquals(1, r.exit, r.out);
+        assertFalse(r.out.contains("\u001b"), r.out);
+        assertFalse(r.out.contains("\nFAKE ok"), r.out);
+        assertTrue(r.out.contains("a\\u001b[2J\\u000aFAKE ok.als"), r.out);
+        assertTrue(r.out.contains("[known failure: why\\u001b[31m]"), r.out);
+        assertEquals("a\\u202eb", TestReport.shown("a\u202eb"));
+        assertEquals("plain", TestReport.shown("plain"));
+    }
+
+    @Test
+    void timeoutNeedsPositiveSeconds() throws Exception {
+        for (String v : List.of("0", "-1", "soon")) {
+            Result r = run("run", "--timeout", v, "fixtures/static/owner.als");
+            assertEquals(2, r.exit, v);
+            assertTrue(r.err.contains("--timeout needs a number of seconds greater than 0"), r.err);
+        }
+        assertEquals(0, run("run", "--timeout=600", "fixtures/static/owner.als").exit);
+    }
 
     /** A file named "...als" would get OUTPUT/.. as its directory: nothing is deleted or written there. */
     @Test

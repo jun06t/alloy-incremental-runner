@@ -40,7 +40,7 @@ final class TestReport {
         }
         boolean bad = rows.stream().anyMatch(AlloyTest.Row::failed);
         long n = rows.stream().filter(AlloyTest.Row::isCommand).count();
-        out.println(file + " " + marks + " "
+        out.println(shown(file) + " " + marks + " "
                 + (bad ? paint("FAIL", AlloyTest.Status.FAIL) : paint("ok", AlloyTest.Status.PASS)) + " (" + n + ")");
     }
 
@@ -51,10 +51,10 @@ final class TestReport {
         if (shown.isEmpty()) return;
         out.println();
         for (AlloyTest.Row r : shown) {
-            String where = r.file() + (r.line() > 0 ? ":" + r.line() : "");
-            String name = r.isCommand() ? "  " + r.command() : "";
+            String where = shown(r.file()) + (r.line() > 0 ? ":" + r.line() : "");
+            String name = r.isCommand() ? "  " + shown(r.command()) : "";
             out.println(paint(String.format("%-5s", r.status()), r.status()) + " " + where + name);
-            String reason = r.knownFailure() == null || r.knownFailure().isEmpty() ? "" : r.knownFailure();
+            String reason = r.knownFailure() == null || r.knownFailure().isEmpty() ? "" : shown(r.knownFailure());
             switch (r.status()) {
                 case FAIL, XFAIL -> {
                     String len = r.traceLength() > 0 ? " (trace length " + r.traceLength() + ")" : "";
@@ -64,14 +64,14 @@ final class TestReport {
                 }
                 case XPASS -> out.println("      matched expect (" + r.expect() + ") but is in --known-failures"
                         + (reason.isEmpty() ? "" : " (" + reason + ")") + "; remove it from the list");
-                case ERROR -> out.println("      " + r.error());
+                case ERROR -> out.println("      " + shown(r.error()));
                 default -> { /* PASS and NOEXPECT are not shown */ }
             }
             String what = "check".equals(r.kind()) ? "counterexample" : "instance";
-            for (String p : r.solutions()) out.println("      " + what + ": " + p);
+            for (String p : r.solutions()) out.println("      " + what + ": " + shown(p));
             if (r.solutions().isEmpty() && "SAT".equals(r.actual()) && options.output() == null)
                 out.println("      (add --output DIR to write the " + what + ")");
-            if (r.fallbackReason() != null) out.println("      ran with standard Alloy: " + r.fallbackReason());
+            if (r.fallbackReason() != null) out.println("      ran with standard Alloy: " + shown(r.fallbackReason()));
         }
     }
 
@@ -107,8 +107,8 @@ final class TestReport {
         String format = "%-34s %3s %-5s %-28s %-6s %-6s %-8s %-11s %4s %8s%n";
         out.printf(format, "file", "#", "kind", "label", "expect", "actual", "result", "engine", "len", "ms");
         for (AlloyTest.Row r : rows) {
-            out.printf(format, tail(r.file(), 34), r.isCommand() ? String.valueOf(r.index()) : "-", r.kind(),
-                    tail(r.label(), 28), r.expect(), r.actual(), r.status(), r.engine().label(),
+            out.printf(format, tail(shown(r.file()), 34), r.isCommand() ? String.valueOf(r.index()) : "-", r.kind(),
+                    tail(shown(r.label()), 28), r.expect(), r.actual(), r.status(), r.engine().label(),
                     r.traceLength() < 0 ? "-" : String.valueOf(r.traceLength()), String.format("%.1f", r.ms()));
         }
     }
@@ -190,6 +190,25 @@ final class TestReport {
             case XFAIL, NOEXPECT -> "33"; // yellow
         };
         return "\u001b[" + code + "m" + text + "\u001b[0m";
+    }
+
+    /**
+     * Text from file names, models and lists as it is printed: control characters (ESC and
+     * line breaks among them) and the characters that reorder text are written as \\uXXXX,
+     * so that they cannot change what the terminal or a CI log shows.
+     */
+    static String shown(String s) {
+        if (s == null) return null;
+        StringBuilder sb = null;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            // U+202A..202E and U+2066..2069 are the bidirectional embeddings, overrides and isolates
+            boolean hide = Character.isISOControl(c) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+            if (hide && sb == null) sb = new StringBuilder(s.length() + 16).append(s, 0, i);
+            if (hide) sb.append(String.format("\\u%04x", (int) c));
+            else if (sb != null) sb.append(c);
+        }
+        return sb == null ? s : sb.toString();
     }
 
     private static String tail(String s, int n) { return s.length() <= n ? s : "…" + s.substring(s.length() - n + 1); }

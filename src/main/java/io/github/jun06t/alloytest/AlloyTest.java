@@ -121,12 +121,39 @@ public final class AlloyTest {
             for (String p : options.paths()) files.addAll(alsFiles(Path.of(p)));
             if (files.isEmpty()) throw new CliOptions.UsageException("no .als files under " + options.paths());
             boolean single = options.paths().size() == 1 && Files.isRegularFile(Path.of(options.paths().get(0)));
-            return new AlloyTest(options, single).runAll(files, out);
+            Thread timeout = startTimeout(options.timeoutMs(), err);
+            try {
+                return new AlloyTest(options, single).runAll(files, out);
+            } finally {
+                if (timeout != null) timeout.interrupt();
+            }
         } catch (CliOptions.UsageException e) {
-            if (!e.help()) err.println("alloy-test: " + e.getMessage());
+            if (!e.help()) err.println("alloy-test: " + TestReport.shown(e.getMessage()));
             err.println(CliOptions.USAGE);
             return e.help() ? 0 : 2;
         }
+    }
+
+    /**
+     * --timeout: ends the process with exit code 1 when the run takes longer. Parsing,
+     * translating, solving and writing solutions have no time limit of their own and
+     * cannot be interrupted, so the process is ended; no report is written.
+     */
+    private static Thread startTimeout(long ms, PrintStream err) {
+        if (ms <= 0) return null;
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException e) {
+                return;   // the run finished in time
+            }
+            err.println("alloy-test: stopped: the run took longer than --timeout (" + ms / 1000.0 + " s)");
+            err.flush();
+            Runtime.getRuntime().halt(1);
+        }, "alloy-test-timeout");
+        t.setDaemon(true);
+        t.start();
+        return t;
     }
 
     private int runAll(List<String> files, PrintStream out) throws IOException {
@@ -187,7 +214,7 @@ public final class AlloyTest {
             if (base) AlloyBatch.runStandard(cmds, module, opt, stats);
             else AlloyBatch.runIncremental(cmds, module, opt, stats, options.settings());
         } catch (RuntimeException e) {   // never drop commands: each one without an answer is an ERROR
-            for (AlloyBatch.Cmd c : cmds) if (c.error == null) c.error = CliOptions.label(options.engine()) + ": " + e;
+            for (AlloyBatch.Cmd c : cmds) if (c.error == null) c.error = CliOptions.label(options.engine()) + ": " + oneLine(e.toString());
         }
 
         for (AlloyBatch.Cmd c : cmds) rows.add(row(file, c, base, temporalModule, knownHere.get(c.command.label)));
