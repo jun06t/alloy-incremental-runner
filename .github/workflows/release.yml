@@ -6,11 +6,13 @@ on:
   push:
     tags: ["v*"]
 
+# The default: read only. Only the publish job, which runs no code of this repository
+# or of its dependencies, can write (it creates the release).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -22,11 +24,11 @@ jobs:
           git fetch -q --depth=1 origin "${GITHUB_REF}"
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %s'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4.9.1
         with:
           distribution: temurin
           java-version: "17"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v4.3.0
         with:
           path: .alloy
           key: alloy-6.2.0-${{ hashFiles('scripts/setup.sh') }}
@@ -40,12 +42,37 @@ jobs:
       - name: Differential tests against standard Alloy (also builds the jar)
         run: scripts/test.sh
       - name: Build the release jar
-        run: scripts/build-jar.sh
+        run: |
+          scripts/build-jar.sh
+          version="$(tr -d '[:space:]' < VERSION)"
+          mkdir release
+          cp "dist/alloy-test-${version}.jar" "dist/alloy-test-${version}.jar.sha256" release/
+      - name: Upload the release jar
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: release-jar
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the release jar
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: release-jar
+          path: dist
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(tr -d '[:space:]' < VERSION)"
+          # The build job checked that the tag is v<VERSION>.
+          version="${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum -c "alloy-test-${version}.jar.sha256")
           cat > notes.md <<NOTES
           alloy-test ${version}: runs the \`run\`/\`check\` commands of Alloy 6.2.0 \`.als\` files and compares them with \`expect\`.
 
